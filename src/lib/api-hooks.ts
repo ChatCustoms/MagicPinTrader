@@ -1,0 +1,177 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { PinWithRelations, PinListItem, TradeListingWithRelations } from '@/types';
+
+// API helper
+async function fetcher(url: string, options?: RequestInit) {
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ error: 'Request failed' }));
+    throw new Error(error.error || 'Request failed');
+  }
+  return res.json();
+}
+
+// Pins
+export function usePins(filters?: Record<string, any>) {
+  const params = new URLSearchParams();
+  if (filters) {
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        params.append(key, String(value));
+      }
+    });
+  }
+
+  return useQuery({
+    queryKey: ['pins', filters],
+    queryFn: () => fetcher(`/api/pins?${params.toString()}`),
+  });
+}
+
+export function usePin(id: string) {
+  return useQuery({
+    queryKey: ['pin', id],
+    queryFn: () => fetcher(`/api/pins/${id}`),
+    enabled: !!id,
+  });
+}
+
+export function useCreatePin() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: any) =>
+      fetcher('/api/pins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pins'] });
+    },
+  });
+}
+
+export function useUpdatePin(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: any) =>
+      fetcher(`/api/pins/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pin', id] });
+      queryClient.invalidateQueries({ queryKey: ['pins'] });
+    },
+  });
+}
+
+export function useDeletePin() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => fetcher(`/api/pins/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pins'] });
+    },
+  });
+}
+
+// Lookups
+export function useCharacters(search?: string) {
+  return useQuery({
+    queryKey: ['characters', search],
+    queryFn: () => fetcher(`/api/lookup/characters${search ? `?search=${search}` : ''}`),
+  });
+}
+
+export function useFranchises(search?: string) {
+  return useQuery({
+    queryKey: ['franchises', search],
+    queryFn: () => fetcher(`/api/lookup/franchises${search ? `?search=${search}` : ''}`),
+  });
+}
+
+export function useSets(search?: string) {
+  return useQuery({
+    queryKey: ['sets', search],
+    queryFn: () => fetcher(`/api/lookup/sets${search ? `?search=${search}` : ''}`),
+  });
+}
+
+export function useTags(search?: string) {
+  return useQuery({
+    queryKey: ['tags', search],
+    queryFn: () => fetcher(`/api/lookup/tags${search ? `?search=${search}` : ''}`),
+  });
+}
+
+// Trading
+export function useTradeListings(filters?: { status?: string; userId?: string }) {
+  const params = new URLSearchParams();
+  if (filters?.status) params.append('status', filters.status);
+  if (filters?.userId) params.append('userId', filters.userId);
+
+  return useQuery({
+    queryKey: ['trade-listings', filters],
+    queryFn: () => fetcher(`/api/trade?${params.toString()}`),
+  });
+}
+
+export function useCreateTradeListing() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { pinId: string; note?: string }) =>
+      fetcher('/api/trade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['trade-listings'] });
+    },
+  });
+}
+
+export function useUpdateTradeListing(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { status: string; note?: string }) =>
+      fetcher(`/api/trade/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['trade-listings'] });
+    },
+  });
+}
+
+export function useDeleteTradeListing() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => fetcher(`/api/trade/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['trade-listings'] });
+    },
+  });
+}
+
+// CSV Import
+export function useImportCSV() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { rows: any[]; dryRun?: boolean }) =>
+      fetcher('/api/import/csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: (data) => {
+      if (!data.dryRun) {
+        queryClient.invalidateQueries({ queryKey: ['pins'] });
+      }
+    },
+  });
+}

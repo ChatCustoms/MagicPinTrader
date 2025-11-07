@@ -1,0 +1,229 @@
+// Disney Pin Collection - Prisma Schema
+// Database: PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User model with role-based access
+model User {
+  id             String         @id @default(cuid())
+  name           String
+  email          String         @unique
+  hashedPassword String
+  role           UserRole       @default(USER)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  // Relations
+  pinsCreated    Pin[]
+  tradeListings  TradeListing[]
+
+  @@index([email])
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+// Main Pin entity
+model Pin {
+  id                String       @id @default(cuid())
+  title             String
+  description       String?      @db.Text
+  releaseDate       DateTime?
+  releaseYear       Int?
+  manufacturer      String?
+  backstampText     String?      @db.Text
+  isLimitedEdition  Boolean      @default(false)
+  editionSize       Int?
+  finish            String?      // e.g., "Enamel", "Metal", "Glitter"
+  colorway          String?
+  dimensions        String?      // e.g., "1.5in x 1in"
+  weight            Float?       // in grams
+  priceOriginal     Float?       // Original retail price
+  upcSku            String?      @unique // For CSV import idempotency
+
+  // Foreign keys
+  acquisitionId     String?      @unique
+  franchiseId       String?
+  createdById       String
+
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  // Relations
+  acquisition       Acquisition? @relation(fields: [acquisitionId], references: [id], onDelete: SetNull)
+  franchise         Franchise?   @relation(fields: [franchiseId], references: [id], onDelete: SetNull)
+  createdBy         User         @relation(fields: [createdById], references: [id])
+
+  photos            Photo[]
+  sets              PinOnSet[]
+  characters        PinOnCharacter[]
+  tags              PinOnTag[]
+  tradeListings     TradeListing[]
+  pricePoints       PricePoint[] // Phase 2: Valuation
+
+  @@index([releaseYear])
+  @@index([isLimitedEdition])
+  @@index([editionSize])
+  @@index([manufacturer])
+  @@index([franchiseId])
+  @@index([createdById])
+}
+
+// Sets (e.g., "Magic Kingdom 50th Anniversary")
+model Set {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  year      Int?
+  notes     String?     @db.Text
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  pins      PinOnSet[]
+
+  @@index([name])
+}
+
+// Characters (e.g., "Mickey Mouse", "Elsa")
+model Character {
+  id        String           @id @default(cuid())
+  name      String           @unique
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  pins      PinOnCharacter[]
+
+  @@index([name])
+}
+
+// Franchises (e.g., "Frozen", "Star Wars")
+model Franchise {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  pins      Pin[]
+
+  @@index([name])
+}
+
+// Tags (flexible categorization)
+model Tag {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  pins      PinOnTag[]
+
+  @@index([name])
+}
+
+// Photos for pins
+model Photo {
+  id        String   @id @default(cuid())
+  url       String   // Cloudinary URL
+  alt       String?
+  pinId     String
+  createdAt DateTime @default(now())
+
+  pin       Pin      @relation(fields: [pinId], references: [id], onDelete: Cascade)
+
+  @@index([pinId])
+}
+
+// Acquisition details (how/when/where obtained)
+model Acquisition {
+  id         String    @id @default(cuid())
+  source     String?   // e.g., "eBay", "Disney Store", "Trade"
+  location   String?   // e.g., "Magic Kingdom", "Online"
+  date       DateTime?
+  pricePaid  Float?
+  notes      String?   @db.Text
+  createdAt  DateTime  @default(now())
+
+  pin        Pin?
+}
+
+// Trade listings
+model TradeListing {
+  id        String            @id @default(cuid())
+  pinId     String
+  userId    String
+  status    TradeListingStatus @default(LISTED)
+  note      String?           @db.Text
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  pin       Pin               @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  user      User              @relation(fields: [userId], references: [id])
+
+  @@index([status])
+  @@index([pinId])
+  @@index([userId])
+}
+
+enum TradeListingStatus {
+  LISTED
+  PENDING
+  TRADED
+}
+
+// Phase 2: Price points for valuation tracking
+model PricePoint {
+  id        String   @id @default(cuid())
+  pinId     String
+  date      DateTime
+  source    String   // e.g., "eBay", "PinPics", "Trade"
+  amount    Float
+  url       String?
+  notes     String?  @db.Text
+  createdAt DateTime @default(now())
+
+  pin       Pin      @relation(fields: [pinId], references: [id], onDelete: Cascade)
+
+  @@index([pinId, date])
+}
+
+// Join tables for many-to-many relationships
+model PinOnSet {
+  pinId String
+  setId String
+
+  pin   Pin    @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  set   Set    @relation(fields: [setId], references: [id], onDelete: Cascade)
+
+  @@id([pinId, setId])
+  @@index([setId])
+}
+
+model PinOnCharacter {
+  pinId       String
+  characterId String
+
+  pin         Pin       @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([pinId, characterId])
+  @@index([characterId])
+}
+
+model PinOnTag {
+  pinId String
+  tagId String
+
+  pin   Pin    @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  tag   Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([pinId, tagId])
+  @@index([tagId])
+}

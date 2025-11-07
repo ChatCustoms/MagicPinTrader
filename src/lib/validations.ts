@@ -1,0 +1,161 @@
+import { z } from 'zod';
+
+// User schemas
+export const registerSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+  email: z.string().email('Invalid email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+});
+
+export const loginSchema = z.object({
+  email: z.string().email('Invalid email address'),
+  password: z.string().min(1, 'Password is required'),
+});
+
+// Pin schemas
+export const createPinSchema = z.object({
+  title: z.string().min(1, 'Title is required'),
+  description: z.string().optional(),
+  releaseDate: z.string().datetime().optional().nullable(),
+  releaseYear: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
+  manufacturer: z.string().optional().nullable(),
+  backstampText: z.string().optional().nullable(),
+  isLimitedEdition: z.boolean().default(false),
+  editionSize: z.number().int().positive().optional().nullable(),
+  finish: z.string().optional().nullable(),
+  colorway: z.string().optional().nullable(),
+  dimensions: z.string().optional().nullable(),
+  weight: z.number().positive().optional().nullable(),
+  priceOriginal: z.number().positive().optional().nullable(),
+  upcSku: z.string().optional().nullable(),
+
+  // Relations (IDs)
+  franchiseId: z.string().optional().nullable(),
+
+  // Acquisition details (nested)
+  acquisition: z.object({
+    source: z.string().optional().nullable(),
+    location: z.string().optional().nullable(),
+    date: z.string().datetime().optional().nullable(),
+    pricePaid: z.number().positive().optional().nullable(),
+    notes: z.string().optional().nullable(),
+  }).optional().nullable(),
+
+  // Arrays of IDs or names (for creation)
+  setIds: z.array(z.string()).optional(),
+  characterIds: z.array(z.string()).optional(),
+  tagIds: z.array(z.string()).optional(),
+
+  // Photos
+  photoUrls: z.array(z.string().url()).optional(),
+});
+
+export const updatePinSchema = createPinSchema.partial();
+
+// Lookup schemas
+export const createSetSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+  year: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
+  notes: z.string().optional().nullable(),
+});
+
+export const createCharacterSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+});
+
+export const createFranchiseSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+});
+
+export const createTagSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+});
+
+// Trade listing schemas
+export const createTradeListingSchema = z.object({
+  pinId: z.string(),
+  note: z.string().optional().nullable(),
+});
+
+export const updateTradeListingSchema = z.object({
+  status: z.enum(['LISTED', 'PENDING', 'TRADED']),
+  note: z.string().optional().nullable(),
+});
+
+// CSV import schema (row validation)
+export const csvPinRowSchema = z.object({
+  title: z.string().min(1),
+  description: z.string().optional(),
+  releaseYear: z.union([z.string(), z.number()]).transform(val => {
+    const num = typeof val === 'string' ? parseInt(val, 10) : val;
+    return isNaN(num) ? null : num;
+  }).optional(),
+  isLimitedEdition: z.union([z.string(), z.boolean()]).transform(val => {
+    if (typeof val === 'boolean') return val;
+    return val.toLowerCase() === 'true' || val === '1';
+  }).optional(),
+  editionSize: z.union([z.string(), z.number()]).transform(val => {
+    const num = typeof val === 'string' ? parseInt(val, 10) : val;
+    return isNaN(num) ? null : num;
+  }).optional(),
+  manufacturer: z.string().optional(),
+  backstampText: z.string().optional(),
+  priceOriginal: z.union([z.string(), z.number()]).transform(val => {
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? null : num;
+  }).optional(),
+  finish: z.string().optional(),
+  colorway: z.string().optional(),
+  dimensions: z.string().optional(),
+  weight: z.union([z.string(), z.number()]).transform(val => {
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? null : num;
+  }).optional(),
+  upcSku: z.string().optional(),
+
+  // Acquisition
+  source: z.string().optional(),
+  acquiredAt: z.string().optional(),
+  pricePaid: z.union([z.string(), z.number()]).transform(val => {
+    const num = typeof val === 'string' ? parseFloat(val) : val;
+    return isNaN(num) ? null : num;
+  }).optional(),
+
+  // Comma-separated values
+  franchise: z.string().optional(),
+  sets: z.string().optional(), // comma-separated
+  tags: z.string().optional(), // comma-separated
+  characters: z.string().optional(), // comma-separated
+  photoUrl: z.string().url().optional(),
+});
+
+// Query parameter schemas
+export const pinFilterSchema = z.object({
+  search: z.string().optional(),
+  releaseYear: z.number().int().optional(),
+  isLimitedEdition: z.boolean().optional(),
+  manufacturer: z.string().optional(),
+  franchiseId: z.string().optional(),
+  setId: z.string().optional(),
+  characterId: z.string().optional(),
+  tagId: z.string().optional(),
+  minEditionSize: z.number().int().optional(),
+  maxEditionSize: z.number().int().optional(),
+  page: z.number().int().positive().default(1),
+  limit: z.number().int().positive().max(100).default(20),
+  sortBy: z.enum(['createdAt', 'releaseYear', 'title', 'editionSize']).default('createdAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+});
+
+export type RegisterInput = z.infer<typeof registerSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
+export type CreatePinInput = z.infer<typeof createPinSchema>;
+export type UpdatePinInput = z.infer<typeof updatePinSchema>;
+export type CreateSetInput = z.infer<typeof createSetSchema>;
+export type CreateCharacterInput = z.infer<typeof createCharacterSchema>;
+export type CreateFranchiseInput = z.infer<typeof createFranchiseSchema>;
+export type CreateTagInput = z.infer<typeof createTagSchema>;
+export type CreateTradeListingInput = z.infer<typeof createTradeListingSchema>;
+export type UpdateTradeListingInput = z.infer<typeof updateTradeListingSchema>;
+export type CsvPinRowInput = z.infer<typeof csvPinRowSchema>;
+export type PinFilterInput = z.infer<typeof pinFilterSchema>;
