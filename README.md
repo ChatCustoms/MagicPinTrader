@@ -1,6 +1,8 @@
-# Disney Pin Collection
+# MagicPinTrader
 
-A full-stack web application for cataloging, valuing, and trading Disney pins. Built with Next.js 15, TypeScript, Prisma, and PostgreSQL.
+A full-stack web application for cataloging, valuing, and trading Disney pins. Connect with collectors worldwide, track your collection, and discover rare pins. Built with Next.js 15, TypeScript, Prisma, and PostgreSQL.
+
+**Live at**: [magicpintrader.com](https://magicpintrader.com)
 
 ## Features
 

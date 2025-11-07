@@ -56,7 +56,7 @@ export function Navbar() {
           <div className="flex">
             <Link href="/dashboard" className="flex flex-shrink-0 items-center">
               <Pin className="h-8 w-8 text-primary" />
-              <span className="ml-2 text-xl font-bold">Pin Collection</span>
+              <span className="ml-2 text-xl font-bold">MagicPinTrader</span>
             </Link>
             <div className="hidden sm:ml-8 sm:flex sm:space-x-4">
               {navigation.map((item) => {

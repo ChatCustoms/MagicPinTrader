@@ -56,7 +56,7 @@ export default function SignInPage() {
           </div>
           <CardTitle className="text-2xl font-bold">Welcome back</CardTitle>
           <CardDescription>
-            Sign in to your pin collection account
+            Sign in to your MagicPinTrader account
           </CardDescription>
         </CardHeader>
         <CardContent>

@@ -83,7 +83,7 @@ export default function RegisterPage() {
           </div>
           <CardTitle className="text-2xl font-bold">Create an account</CardTitle>
           <CardDescription>
-            Start cataloging your pin collection today
+            Join MagicPinTrader and start trading Disney pins today
           </CardDescription>
         </CardHeader>
         <CardContent>

@@ -8,8 +8,8 @@ import { Toaster } from "@/components/ui/sonner";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Disney Pin Collection",
-  description: "Catalog, value, and trade your Disney pin collection",
+  title: "MagicPinTrader - Disney Pin Trading & Collection",
+  description: "Catalog, value, and trade Disney pins with fellow collectors. Track your collection, discover rare pins, and connect with traders worldwide.",
 };
 
 export default function RootLayout({
