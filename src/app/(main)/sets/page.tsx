@@ -1,0 +1,179 @@
+'use client';
+
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Layers, Search, Plus, Calendar } from 'lucide-react';
+import Link from 'next/link';
+
+interface Set {
+  id: string;
+  name: string;
+  year: number | null;
+  notes: string | null;
+  _count: {
+    pins: number;
+  };
+}
+
+export default function SetsPage() {
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const { data: sets, isLoading } = useQuery<Set[]>({
+    queryKey: ['sets'],
+    queryFn: async () => {
+      const res = await fetch('/api/lookup/sets');
+      if (!res.ok) throw new Error('Failed to fetch sets');
+      return res.json();
+    },
+  });
+
+  const filteredSets = sets?.filter((set) =>
+    set.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="font-heading text-4xl font-bold text-primary">Pin Sets</h1>
+          <p className="mt-2 text-muted-foreground">
+            Browse and manage your pin set collections
+          </p>
+        </div>
+        <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
+          <Plus className="mr-2 h-4 w-4" />
+          Create Set
+        </Button>
+      </div>
+
+      {/* Search */}
+      <Card className="border-border bg-card">
+        <CardContent className="pt-6">
+          <div className="relative">
+            <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search sets..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Stats */}
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card className="border-border bg-card">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-card-foreground">Total Sets</CardTitle>
+            <Layers className="h-4 w-4 text-magic-gold" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold text-primary">{sets?.length || 0}</div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border bg-card">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-card-foreground">Total Pins</CardTitle>
+            <Layers className="h-4 w-4 text-magic-gold" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold text-primary">
+              {sets?.reduce((acc, set) => acc + set._count.pins, 0) || 0}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border bg-card">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-card-foreground">Years Covered</CardTitle>
+            <Calendar className="h-4 w-4 text-magic-gold" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-3xl font-bold text-primary">
+              {sets
+                ? new Set(sets.filter((s) => s.year).map((s) => s.year)).size
+                : 0}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Sets Grid */}
+      {isLoading ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[...Array(6)].map((_, i) => (
+            <Card key={i} className="border-border">
+              <CardHeader>
+                <Skeleton className="h-6 w-3/4" />
+                <Skeleton className="h-4 w-1/2" />
+              </CardHeader>
+              <CardContent>
+                <Skeleton className="h-4 w-full" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : filteredSets && filteredSets.length > 0 ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filteredSets.map((set) => (
+            <Link href={`/pins?setId=${set.id}`} key={set.id}>
+              <Card className="border-border bg-card hover:border-magic-gold hover:shadow-lg transition-all cursor-pointer group">
+                <CardHeader>
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <CardTitle className="text-lg font-heading text-card-foreground group-hover:text-primary transition-colors">
+                        {set.name}
+                      </CardTitle>
+                      {set.year && (
+                        <CardDescription className="mt-1 flex items-center gap-1">
+                          <Calendar className="h-3 w-3" />
+                          {set.year}
+                        </CardDescription>
+                      )}
+                    </div>
+                    <Badge className="bg-magic-gold text-primary font-semibold">
+                      {set._count.pins}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                {set.notes && (
+                  <CardContent>
+                    <p className="text-sm text-muted-foreground line-clamp-2">
+                      {set.notes}
+                    </p>
+                  </CardContent>
+                )}
+              </Card>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <Card className="border-border bg-card">
+          <CardContent className="py-12 text-center">
+            <Layers className="mx-auto h-12 w-12 text-muted-foreground" />
+            <h3 className="mt-4 text-lg font-semibold text-card-foreground">No sets found</h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {searchQuery
+                ? 'Try adjusting your search terms'
+                : 'Get started by creating your first set'}
+            </p>
+            {!searchQuery && (
+              <Button className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent">
+                <Plus className="mr-2 h-4 w-4" />
+                Create Your First Set
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

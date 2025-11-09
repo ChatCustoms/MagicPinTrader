@@ -18,35 +18,39 @@ interface PinCardProps {
 export function PinCard({ pin }: PinCardProps) {
   return (
     <Link href={`/pins/${pin.id}`}>
-      <Card className="group overflow-hidden transition-all hover:shadow-lg">
+      <Card className="group overflow-hidden border-border bg-card hover:border-magic-gold hover:shadow-xl hover:shadow-primary/10 transition-all duration-300 hover:-translate-y-1">
         <div className="relative aspect-square w-full overflow-hidden bg-muted">
           {pin.photos[0] ? (
             <img
               src={pin.photos[0].url}
               alt={pin.photos[0].alt || pin.title}
-              className="h-full w-full object-cover transition-transform group-hover:scale-105"
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-110"
             />
           ) : (
-            <div className="flex h-full items-center justify-center">
-              <Pin className="h-12 w-12 text-muted-foreground" />
+            <div className="flex h-full items-center justify-center bg-gradient-to-br from-muted to-muted/50">
+              <Pin className="h-16 w-16 text-muted-foreground/40" />
             </div>
           )}
+          {/* Overlay on hover */}
+          <div className="absolute inset-0 bg-primary/0 group-hover:bg-primary/5 transition-colors duration-300"></div>
         </div>
         <CardHeader>
-          <CardTitle className="line-clamp-2 text-base">{pin.title}</CardTitle>
-          <div className="flex flex-wrap gap-1">
+          <CardTitle className="line-clamp-2 text-base text-card-foreground group-hover:text-primary transition-colors">
+            {pin.title}
+          </CardTitle>
+          <div className="flex flex-wrap gap-1.5 mt-2">
             {pin.isLimitedEdition && (
-              <Badge variant="secondary" className="text-xs">
+              <Badge className="bg-magic-red text-white text-xs font-semibold">
                 LE {pin.editionSize || ''}
               </Badge>
             )}
             {pin.releaseYear && (
-              <Badge variant="outline" className="text-xs">
+              <Badge className="bg-magic-gold text-primary text-xs font-semibold">
                 {pin.releaseYear}
               </Badge>
             )}
             {pin.franchise && (
-              <Badge variant="outline" className="text-xs">
+              <Badge className="bg-primary/10 text-primary border-primary/20 text-xs">
                 {pin.franchise.name}
               </Badge>
             )}

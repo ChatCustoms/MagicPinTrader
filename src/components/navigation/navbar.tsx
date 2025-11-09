@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
 import { Button } from '@/components/ui/button';
@@ -50,15 +51,23 @@ export function Navbar() {
     .toUpperCase() || 'U';
 
   return (
-    <nav className="border-b bg-background">
+    <nav className="border-b border-border bg-primary shadow-md">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 justify-between">
           <div className="flex">
-            <Link href="/dashboard" className="flex flex-shrink-0 items-center">
-              <Pin className="h-8 w-8 text-primary" />
-              <span className="ml-2 text-xl font-bold">MagicPinTrader</span>
+            <Link href="/dashboard" className="flex flex-shrink-0 items-center gap-3">
+              <Image
+                src="/Logo.png"
+                alt="MagicPinTrader Logo"
+                width={40}
+                height={40}
+                className="object-contain"
+              />
+              <span className="font-heading text-2xl font-bold text-primary-foreground">
+                MagicPinTrader
+              </span>
             </Link>
-            <div className="hidden sm:ml-8 sm:flex sm:space-x-4">
+            <div className="hidden sm:ml-8 sm:flex sm:space-x-1">
               {navigation.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname?.startsWith(item.href);
@@ -67,10 +76,10 @@ export function Navbar() {
                     key={item.name}
                     href={item.href}
                     className={cn(
-                      'inline-flex items-center border-b-2 px-1 pt-1 text-sm font-medium transition-colors',
+                      'inline-flex items-center border-b-4 px-3 pt-1 text-sm font-medium transition-all',
                       isActive
-                        ? 'border-primary text-foreground'
-                        : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
+                        ? 'border-magic-gold text-primary-foreground'
+                        : 'border-transparent text-primary-foreground/80 hover:border-primary-foreground/30 hover:text-primary-foreground'
                     )}
                   >
                     <Icon className="mr-2 h-4 w-4" />
@@ -83,9 +92,11 @@ export function Navbar() {
           <div className="flex items-center">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="relative h-10 w-10 rounded-full">
-                  <Avatar>
-                    <AvatarFallback>{initials}</AvatarFallback>
+                <Button variant="ghost" className="relative h-10 w-10 rounded-full hover:bg-primary-foreground/10">
+                  <Avatar className="border-2 border-magic-gold">
+                    <AvatarFallback className="bg-magic-gold text-primary font-bold">
+                      {initials}
+                    </AvatarFallback>
                   </Avatar>
                 </Button>
               </DropdownMenuTrigger>
@@ -121,7 +132,7 @@ export function Navbar() {
 
       {/* Mobile navigation */}
       <div className="sm:hidden">
-        <div className="space-y-1 pb-3 pt-2">
+        <div className="space-y-1 pb-3 pt-2 bg-primary/95">
           {navigation.map((item) => {
             const Icon = item.icon;
             const isActive = pathname?.startsWith(item.href);
@@ -132,8 +143,8 @@ export function Navbar() {
                 className={cn(
                   'block border-l-4 py-2 pl-3 pr-4 text-base font-medium',
                   isActive
-                    ? 'border-primary bg-primary/5 text-primary'
-                    : 'border-transparent text-muted-foreground hover:border-border hover:bg-accent'
+                    ? 'border-magic-gold bg-primary-foreground/10 text-primary-foreground'
+                    : 'border-transparent text-primary-foreground/80 hover:border-primary-foreground/30 hover:bg-primary-foreground/5'
                 )}
               >
                 <div className="flex items-center">

@@ -30,18 +30,18 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
   const hasActiveFilters = Object.values(filters).some(v => v);
 
   return (
-    <div className="space-y-4 rounded-lg border bg-card p-4">
+    <div className="space-y-4 rounded-lg border-2 border-border bg-card p-6 shadow-md">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Filters</h3>
+        <h3 className="font-heading text-lg font-bold text-card-foreground">Filter Your Collection</h3>
         {hasActiveFilters && (
           <Button
             variant="ghost"
             size="sm"
             onClick={onClearFilters}
-            className="h-8"
+            className="h-8 text-magic-red hover:text-magic-red hover:bg-magic-red/10"
           >
             <X className="mr-2 h-4 w-4" />
-            Clear
+            Clear All
           </Button>
         )}
       </div>
@@ -71,14 +71,14 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
         <div className="space-y-2">
           <Label htmlFor="isLimitedEdition">Edition Type</Label>
           <Select
-            value={filters.isLimitedEdition || ''}
-            onValueChange={(value) => onFilterChange('isLimitedEdition', value)}
+            value={filters.isLimitedEdition || 'all'}
+            onValueChange={(value) => onFilterChange('isLimitedEdition', value === 'all' ? '' : value)}
           >
             <SelectTrigger id="isLimitedEdition">
               <SelectValue placeholder="All editions" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All editions</SelectItem>
+              <SelectItem value="all">All editions</SelectItem>
               <SelectItem value="true">Limited Edition</SelectItem>
               <SelectItem value="false">Open Edition</SelectItem>
             </SelectContent>
@@ -88,14 +88,14 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
         <div className="space-y-2">
           <Label htmlFor="franchise">Franchise</Label>
           <Select
-            value={filters.franchiseId || ''}
-            onValueChange={(value) => onFilterChange('franchiseId', value)}
+            value={filters.franchiseId || 'all'}
+            onValueChange={(value) => onFilterChange('franchiseId', value === 'all' ? '' : value)}
           >
             <SelectTrigger id="franchise">
               <SelectValue placeholder="All franchises" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All franchises</SelectItem>
+              <SelectItem value="all">All franchises</SelectItem>
               {franchises?.map((franchise: any) => (
                 <SelectItem key={franchise.id} value={franchise.id}>
                   {franchise.name} ({franchise._count.pins})
@@ -108,14 +108,14 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
         <div className="space-y-2">
           <Label htmlFor="set">Set</Label>
           <Select
-            value={filters.setId || ''}
-            onValueChange={(value) => onFilterChange('setId', value)}
+            value={filters.setId || 'all'}
+            onValueChange={(value) => onFilterChange('setId', value === 'all' ? '' : value)}
           >
             <SelectTrigger id="set">
               <SelectValue placeholder="All sets" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All sets</SelectItem>
+              <SelectItem value="all">All sets</SelectItem>
               {sets?.map((set: any) => (
                 <SelectItem key={set.id} value={set.id}>
                   {set.name} ({set._count.pins})
@@ -128,14 +128,14 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
         <div className="space-y-2">
           <Label htmlFor="character">Character</Label>
           <Select
-            value={filters.characterId || ''}
-            onValueChange={(value) => onFilterChange('characterId', value)}
+            value={filters.characterId || 'all'}
+            onValueChange={(value) => onFilterChange('characterId', value === 'all' ? '' : value)}
           >
             <SelectTrigger id="character">
               <SelectValue placeholder="All characters" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All characters</SelectItem>
+              <SelectItem value="all">All characters</SelectItem>
               {characters?.map((character: any) => (
                 <SelectItem key={character.id} value={character.id}>
                   {character.name} ({character._count.pins})
@@ -148,14 +148,14 @@ export function PinFilters({ filters, onFilterChange, onClearFilters }: PinFilte
         <div className="space-y-2">
           <Label htmlFor="tag">Tag</Label>
           <Select
-            value={filters.tagId || ''}
-            onValueChange={(value) => onFilterChange('tagId', value)}
+            value={filters.tagId || 'all'}
+            onValueChange={(value) => onFilterChange('tagId', value === 'all' ? '' : value)}
           >
             <SelectTrigger id="tag">
               <SelectValue placeholder="All tags" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All tags</SelectItem>
+              <SelectItem value="all">All tags</SelectItem>
               {tags?.map((tag: any) => (
                 <SelectItem key={tag.id} value={tag.id}>
                   {tag.name} ({tag._count.pins})

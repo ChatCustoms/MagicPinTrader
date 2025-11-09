@@ -30,16 +30,17 @@ export default function PinsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Pins</h1>
-          <p className="text-muted-foreground">
+          <h1 className="font-heading text-4xl font-bold text-primary">Your Pin Collection</h1>
+          <p className="text-muted-foreground mt-2">
             {pagination
               ? `${pagination.total} pin${pagination.total !== 1 ? 's' : ''} in your collection`
-              : 'Browse your collection'}
+              : 'Browse and manage your collection'}
           </p>
         </div>
-        <Button asChild>
+        <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
           <Link href="/pins/new">
             <Plus className="mr-2 h-4 w-4" />
             Add Pin
@@ -64,21 +65,24 @@ export default function PinsPage() {
           ))}
         </div>
       ) : pins.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-12">
-          <Pin className="mb-4 h-12 w-12 text-muted-foreground" />
-          <h3 className="mb-2 text-lg font-semibold">No pins found</h3>
-          <p className="mb-4 text-sm text-muted-foreground">
+        <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-border bg-card py-16">
+          <Pin className="mb-4 h-16 w-16 text-muted-foreground" />
+          <h3 className="mb-2 text-xl font-heading font-bold text-card-foreground">No pins found</h3>
+          <p className="mb-6 text-sm text-muted-foreground">
             {Object.keys(filters).length > 0
-              ? 'Try adjusting your filters'
-              : 'Get started by adding your first pin'}
+              ? 'Try adjusting your filters to see more results'
+              : 'Start your collection by adding your first pin'}
           </p>
           {Object.keys(filters).length > 0 ? (
-            <Button variant="outline" onClick={handleClearFilters}>
+            <Button variant="outline" onClick={handleClearFilters} className="border-primary text-primary hover:bg-primary hover:text-primary-foreground">
               Clear Filters
             </Button>
           ) : (
-            <Button asChild>
-              <Link href="/pins/new">Add Pin</Link>
+            <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
+              <Link href="/pins/new">
+                <Plus className="mr-2 h-4 w-4" />
+                Add Your First Pin
+              </Link>
             </Button>
           )}
         </div>
@@ -91,21 +95,23 @@ export default function PinsPage() {
           </div>
 
           {pagination && pagination.totalPages > 1 && (
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex items-center justify-center gap-4 pt-4">
               <Button
                 variant="outline"
                 disabled={pagination.page === 1}
                 onClick={() => handleFilterChange('page', String(pagination.page - 1))}
+                className="border-primary text-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-50"
               >
                 Previous
               </Button>
-              <span className="text-sm text-muted-foreground">
+              <span className="text-sm font-medium text-card-foreground">
                 Page {pagination.page} of {pagination.totalPages}
               </span>
               <Button
                 variant="outline"
                 disabled={pagination.page === pagination.totalPages}
                 onClick={() => handleFilterChange('page', String(pagination.page + 1))}
+                className="border-primary text-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-50"
               >
                 Next
               </Button>
