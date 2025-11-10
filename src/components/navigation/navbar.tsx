@@ -53,14 +53,14 @@ export function Navbar() {
   return (
     <nav className="border-b border-border bg-primary shadow-md">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-16 justify-between">
+        <div className="flex h-24 justify-between">
           <div className="flex">
-            <Link href="/dashboard" className="flex flex-shrink-0 items-center gap-3">
+            <Link href="/dashboard" className="flex flex-shrink-0 items-center gap-3 py-2">
               <Image
                 src="/Logo.png"
                 alt="MagicPinTrader Logo"
-                width={40}
-                height={40}
+                width={120}
+                height={120}
                 className="object-contain"
               />
               <span className="font-heading text-2xl font-bold text-primary-foreground">
