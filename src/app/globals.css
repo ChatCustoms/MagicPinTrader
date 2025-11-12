@@ -13,6 +13,7 @@
   --color-magic-red: var(--magic-red);
   --color-magic-gold: var(--magic-gold);
   --color-magic-cream: var(--magic-cream);
+  --color-magic-light-blue: var(--magic-light-blue);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -56,11 +57,12 @@
   --magic-red: 197 58 38;        /* #C53A26 - Outer ring & pin outline */
   --magic-gold: 242 182 50;      /* #F2B632 - Sparkles / highlight text */
   --magic-cream: 249 245 232;    /* #F9F5E8 - Text / background */
+  --magic-light-blue: 235 242 252; /* #EBF2FC - Light professional blue background */
 
   /* Light Mode - MagicPinTrader Theme */
-  --background: var(--magic-cream);
+  --background: var(--magic-light-blue);
   --foreground: 30 74 168;       /* magic-blue for text */
-  --card: var(--magic-cream);
+  --card: 255 255 255;           /* white cards for contrast */
   --card-foreground: 30 74 168;
   --popover: var(--magic-cream);
   --popover-foreground: 30 74 168;

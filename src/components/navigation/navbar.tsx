@@ -94,6 +94,13 @@ export function Navbar() {
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-10 w-10 rounded-full hover:bg-primary-foreground/10">
                   <Avatar className="border-2 border-magic-gold">
+                    {session.user?.image && (
+                      <img
+                        src={session.user.image}
+                        alt={session.user?.name || 'Profile'}
+                        className="h-full w-full object-cover rounded-full"
+                      />
+                    )}
                     <AvatarFallback className="bg-magic-gold text-primary font-bold">
                       {initials}
                     </AvatarFallback>

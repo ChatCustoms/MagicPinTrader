@@ -39,15 +39,22 @@ export const authConfig: NextAuthConfig = {
           name: user.name,
           email: user.email,
           role: user.role,
+          image: user.profileImage,
         };
       },
     }),
   ],
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       if (user) {
         token.id = user.id;
         token.role = user.role;
+        token.picture = user.image;
+      }
+      // Handle session update from profile page
+      if (trigger === 'update' && session) {
+        token.name = session.user.name;
+        token.picture = session.user.image;
       }
       return token;
     },
@@ -55,6 +62,7 @@ export const authConfig: NextAuthConfig = {
       if (session.user) {
         session.user.id = token.id as string;
         session.user.role = token.role as 'USER' | 'ADMIN';
+        session.user.image = token.picture as string | null;
       }
       return session;
     },
