@@ -220,74 +220,77 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Build the create data object
+    const createData: any = {
+      title: data.title,
+      description: data.description || null,
+      releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
+      releaseYear: data.releaseYear || null,
+      manufacturer: data.manufacturer || null,
+      backstampText: data.backstampText || null,
+      isLimitedEdition: data.isLimitedEdition,
+      editionSize: data.editionSize || null,
+      finish: data.finish || null,
+      colorway: data.colorway || null,
+      dimensions: data.dimensions || null,
+      weight: data.weight || null,
+      priceOriginal: data.priceOriginal || null,
+      upcSku: data.upcSku || null,
+      franchiseId: data.franchiseId || null,
+      createdById: session.user.id,
+      status: 'PENDING', // All new pins are pending moderation
+    };
+
+    // Add acquisition if provided
+    if (data.acquisition) {
+      createData.acquisition = {
+        create: {
+          source: data.acquisition.source || null,
+          location: data.acquisition.location || null,
+          date: data.acquisition.date ? new Date(data.acquisition.date) : null,
+          pricePaid: data.acquisition.pricePaid || null,
+          notes: data.acquisition.notes || null,
+        },
+      };
+    }
+
+    // Add sets if provided
+    if (data.setIds && data.setIds.length > 0) {
+      createData.sets = {
+        create: data.setIds.map(setId => ({
+          set: { connect: { id: setId } },
+        })),
+      };
+    }
+
+    // Add characters if provided
+    if (data.characterIds && data.characterIds.length > 0) {
+      createData.characters = {
+        create: data.characterIds.map(characterId => ({
+          character: { connect: { id: characterId } },
+        })),
+      };
+    }
+
+    // Add tags if provided
+    if (data.tagIds && data.tagIds.length > 0) {
+      createData.tags = {
+        create: data.tagIds.map(tagId => ({
+          tag: { connect: { id: tagId } },
+        })),
+      };
+    }
+
+    // Add photos if provided
+    if (data.photoUrls && data.photoUrls.length > 0) {
+      createData.photos = {
+        create: data.photoUrls.map(url => ({ url })),
+      };
+    }
+
     // Create pin with nested relations
     const pin = await prisma.pin.create({
-      data: {
-        title: data.title,
-        description: data.description || null,
-        releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
-        releaseYear: data.releaseYear || null,
-        manufacturer: data.manufacturer || null,
-        backstampText: data.backstampText || null,
-        isLimitedEdition: data.isLimitedEdition,
-        editionSize: data.editionSize || null,
-        finish: data.finish || null,
-        colorway: data.colorway || null,
-        dimensions: data.dimensions || null,
-        weight: data.weight || null,
-        priceOriginal: data.priceOriginal || null,
-        upcSku: data.upcSku || null,
-        franchiseId: data.franchiseId || null,
-        createdById: session.user.id,
-        status: 'PENDING', // All new pins are pending moderation
-
-        // Create acquisition if provided
-        ...(data.acquisition && {
-          acquisition: {
-            create: {
-              source: data.acquisition.source || null,
-              location: data.acquisition.location || null,
-              date: data.acquisition.date ? new Date(data.acquisition.date) : null,
-              pricePaid: data.acquisition.pricePaid || null,
-              notes: data.acquisition.notes || null,
-            },
-          },
-        }),
-
-        // Connect sets
-        ...(data.setIds && data.setIds.length > 0 && {
-          sets: {
-            create: data.setIds.map(setId => ({
-              set: { connect: { id: setId } },
-            })),
-          },
-        }),
-
-        // Connect characters
-        ...(data.characterIds && data.characterIds.length > 0 && {
-          characters: {
-            create: data.characterIds.map(characterId => ({
-              character: { connect: { id: characterId } },
-            })),
-          },
-        }),
-
-        // Connect tags
-        ...(data.tagIds && data.tagIds.length > 0 && {
-          tags: {
-            create: data.tagIds.map(tagId => ({
-              tag: { connect: { id: tagId } },
-            })),
-          },
-        }),
-
-        // Create photos
-        ...(data.photoUrls && data.photoUrls.length > 0 && {
-          photos: {
-            create: data.photoUrls.map(url => ({ url })),
-          },
-        }),
-      },
+      data: createData,
       include: {
         photos: true,
         franchise: true,
