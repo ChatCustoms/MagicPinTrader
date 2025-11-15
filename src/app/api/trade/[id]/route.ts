@@ -39,7 +39,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 
     if (!validated.success) {
       return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.errors },
+        { error: 'Validation failed', details: validated.error.issues },
         { status: 400 }
       );
     }

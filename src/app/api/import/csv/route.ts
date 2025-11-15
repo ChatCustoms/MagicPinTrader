@@ -55,10 +55,10 @@ export async function POST(req: NextRequest) {
           row: i + 1,
           data: row,
           valid: false,
-          errors: validated.error.errors.map(e => `${e.path.join('.')}: ${e.message}`),
+          errors: validated.error.issues.map(e => `${e.path.join('.')}: ${e.message}`),
         });
         results.invalid++;
-        results.errors.push(`Row ${i + 1}: ${validated.error.errors.map(e => e.message).join(', ')}`);
+        results.errors.push(`Row ${i + 1}: ${validated.error.issues.map(e => e.message).join(', ')}`);
       }
     }
 
