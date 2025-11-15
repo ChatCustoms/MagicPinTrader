@@ -34,7 +34,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.variable} ${cinzel.variable} ${greatVibes.variable} font-sans`}>
+      <body className={`${inter.variable} ${cinzel.variable} ${greatVibes.variable} font-sans`} style={{ backgroundColor: '#ebf2fc' }}>
         <SessionProvider>
           <QueryProvider>
             {children}

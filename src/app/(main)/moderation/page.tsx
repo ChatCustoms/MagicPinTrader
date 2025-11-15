@@ -1,0 +1,464 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { useSession } from 'next-auth/react';
+import { useRouter } from 'next/navigation';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { toast } from 'sonner';
+import { CheckCircle, XCircle, Clock, User, Calendar } from 'lucide-react';
+
+interface Pin {
+  id: string;
+  title: string;
+  description?: string;
+  manufacturer?: string;
+  releaseYear?: number;
+  upcSku?: string;
+  isLimitedEdition: boolean;
+  editionSize?: number;
+  finish?: string;
+  colorway?: string;
+  dimensions?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  moderatedAt?: string;
+  moderationNotes?: string;
+  photos: { url: string; alt?: string }[];
+  franchise?: { id: string; name: string };
+  characters: { character: { id: string; name: string } }[];
+  sets: { set: { id: string; name: string } }[];
+  tags: { tag: { id: string; name: string } }[];
+  createdBy: { id: string; name: string; email: string };
+  moderatedBy?: { id: string; name: string };
+}
+
+export default function ModerationPage() {
+  const { data: session, status } = useSession();
+  const router = useRouter();
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
+  const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
+  const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
+
+  // Check authorization
+  useEffect(() => {
+    if (status === 'loading') return;
+
+    if (!session?.user) {
+      router.push('/auth/signin');
+      return;
+    }
+
+    if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') {
+      toast.error('You do not have permission to access this page');
+      router.push('/dashboard');
+      return;
+    }
+  }, [session, status, router]);
+
+  // Fetch pins
+  useEffect(() => {
+    if (status === 'loading') return;
+    if (!session?.user) return;
+    if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') return;
+
+    fetchPins(activeTab.toUpperCase());
+  }, [activeTab, session, status]);
+
+  const fetchPins = async (pinStatus: string) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/pins/moderate?status=${pinStatus}`);
+      if (!res.ok) throw new Error('Failed to fetch pins');
+
+      const data = await res.json();
+      setPins(data.pins || []);
+    } catch (error) {
+      console.error('Error fetching pins:', error);
+      toast.error('Failed to load pins');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleModerate = async (pinId: string, action: 'APPROVE' | 'REJECT') => {
+    try {
+      const res = await fetch('/api/pins/moderate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pinId,
+          action,
+          notes: moderationNotes[pinId] || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || 'Failed to moderate pin');
+      }
+
+      const data = await res.json();
+      toast.success(data.message);
+
+      // Remove pin from current list
+      setPins((prev) => prev.filter((p) => p.id !== pinId));
+
+      // Clear notes
+      setModerationNotes((prev) => {
+        const newNotes = { ...prev };
+        delete newNotes[pinId];
+        return newNotes;
+      });
+    } catch (error: any) {
+      console.error('Error moderating pin:', error);
+      toast.error(error.message || 'Failed to moderate pin');
+    }
+  };
+
+  const handlePermanentDelete = async (pinId: string) => {
+    if (!confirm('Are you sure you want to permanently delete this pin? This action cannot be undone.')) {
+      return;
+    }
+
+    setDeletingPinId(pinId);
+    try {
+      const res = await fetch(`/api/pins/${pinId}`, {
+        method: 'DELETE',
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || 'Failed to delete pin');
+      }
+
+      toast.success('Pin permanently deleted');
+      setPins((prev) => prev.filter((p) => p.id !== pinId));
+    } catch (error: any) {
+      console.error('Error deleting pin:', error);
+      toast.error(error.message || 'Failed to delete pin');
+    } finally {
+      setDeletingPinId(null);
+    }
+  };
+
+  const handleRestorePin = async (pinId: string) => {
+    try {
+      const res = await fetch('/api/pins/moderate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pinId,
+          action: 'APPROVE',
+          notes: 'Restored from rejected status',
+        }),
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || 'Failed to restore pin');
+      }
+
+      toast.success('Pin restored and approved');
+      setPins((prev) => prev.filter((p) => p.id !== pinId));
+    } catch (error: any) {
+      console.error('Error restoring pin:', error);
+      toast.error(error.message || 'Failed to restore pin');
+    }
+  };
+
+  if (status === 'loading' || loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+          <p className="mt-4 text-muted-foreground">Loading moderation queue...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session?.user || (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN')) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold text-foreground">Pin Moderation</h1>
+        <p className="text-muted-foreground mt-2">
+          Review and approve pin submissions from the community
+        </p>
+      </div>
+
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)}>
+        <TabsList>
+          <TabsTrigger value="pending" className="flex items-center gap-2">
+            <Clock className="h-4 w-4" />
+            Pending
+          </TabsTrigger>
+          <TabsTrigger value="approved" className="flex items-center gap-2">
+            <CheckCircle className="h-4 w-4" />
+            Approved
+          </TabsTrigger>
+          <TabsTrigger value="rejected" className="flex items-center gap-2">
+            <XCircle className="h-4 w-4" />
+            Rejected
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value={activeTab} className="space-y-4 mt-6">
+          {pins.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <p className="text-muted-foreground">
+                  No {activeTab} pins found
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            pins.map((pin) => (
+              <Card key={pin.id} className="overflow-hidden">
+                <CardHeader>
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <CardTitle className="text-xl">{pin.title}</CardTitle>
+                      <CardDescription className="mt-2 flex flex-wrap gap-2">
+                        {pin.manufacturer && (
+                          <Badge variant="outline">{pin.manufacturer}</Badge>
+                        )}
+                        {pin.releaseYear && (
+                          <Badge variant="outline">{pin.releaseYear}</Badge>
+                        )}
+                        {pin.isLimitedEdition && (
+                          <Badge variant="secondary">Limited Edition</Badge>
+                        )}
+                        {pin.franchise && (
+                          <Badge variant="outline">{pin.franchise.name}</Badge>
+                        )}
+                      </CardDescription>
+                    </div>
+                    <Badge
+                      variant={
+                        pin.status === 'APPROVED'
+                          ? 'default'
+                          : pin.status === 'REJECTED'
+                          ? 'destructive'
+                          : 'secondary'
+                      }
+                    >
+                      {pin.status}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Photos */}
+                  {pin.photos && pin.photos.length > 0 && (
+                    <div className="flex gap-2 overflow-x-auto">
+                      {pin.photos.map((photo, idx) => (
+                        <img
+                          key={idx}
+                          src={photo.url}
+                          alt={photo.alt || pin.title}
+                          className="h-32 w-32 object-cover rounded-md border"
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Description */}
+                  {pin.description && (
+                    <div>
+                      <h4 className="font-semibold text-sm mb-1">Description</h4>
+                      <p className="text-sm text-muted-foreground">{pin.description}</p>
+                    </div>
+                  )}
+
+                  {/* Details Grid */}
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    {pin.upcSku && (
+                      <div>
+                        <p className="font-semibold">UPC/SKU</p>
+                        <p className="text-muted-foreground">{pin.upcSku}</p>
+                      </div>
+                    )}
+                    {pin.editionSize && (
+                      <div>
+                        <p className="font-semibold">Edition Size</p>
+                        <p className="text-muted-foreground">{pin.editionSize}</p>
+                      </div>
+                    )}
+                    {pin.finish && (
+                      <div>
+                        <p className="font-semibold">Finish</p>
+                        <p className="text-muted-foreground">{pin.finish}</p>
+                      </div>
+                    )}
+                    {pin.colorway && (
+                      <div>
+                        <p className="font-semibold">Colorway</p>
+                        <p className="text-muted-foreground">{pin.colorway}</p>
+                      </div>
+                    )}
+                    {pin.dimensions && (
+                      <div>
+                        <p className="font-semibold">Dimensions</p>
+                        <p className="text-muted-foreground">{pin.dimensions}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Characters, Sets, Tags */}
+                  {(pin.characters.length > 0 || pin.sets.length > 0 || pin.tags.length > 0) && (
+                    <div className="space-y-2">
+                      {pin.characters.length > 0 && (
+                        <div>
+                          <p className="font-semibold text-sm mb-1">Characters</p>
+                          <div className="flex flex-wrap gap-1">
+                            {pin.characters.map((c) => (
+                              <Badge key={c.character.id} variant="outline">
+                                {c.character.name}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {pin.sets.length > 0 && (
+                        <div>
+                          <p className="font-semibold text-sm mb-1">Sets</p>
+                          <div className="flex flex-wrap gap-1">
+                            {pin.sets.map((s) => (
+                              <Badge key={s.set.id} variant="outline">
+                                {s.set.name}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {pin.tags.length > 0 && (
+                        <div>
+                          <p className="font-semibold text-sm mb-1">Tags</p>
+                          <div className="flex flex-wrap gap-1">
+                            {pin.tags.map((t) => (
+                              <Badge key={t.tag.id} variant="outline">
+                                {t.tag.name}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Metadata */}
+                  <div className="border-t pt-4 flex flex-wrap gap-4 text-sm text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <User className="h-4 w-4" />
+                      <span>Submitted by: {pin.createdBy.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Calendar className="h-4 w-4" />
+                      <span>
+                        {new Date(pin.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    {pin.moderatedBy && (
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="h-4 w-4" />
+                        <span>Moderated by: {pin.moderatedBy.name}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Moderation Notes (if rejected/approved) */}
+                  {pin.moderationNotes && (
+                    <div className="bg-muted p-3 rounded-md">
+                      <p className="font-semibold text-sm mb-1">Moderation Notes</p>
+                      <p className="text-sm text-muted-foreground">{pin.moderationNotes}</p>
+                    </div>
+                  )}
+
+                  {/* Moderation Actions (only for pending) */}
+                  {pin.status === 'PENDING' && (
+                    <div className="space-y-3 border-t pt-4">
+                      <div>
+                        <Label htmlFor={`notes-${pin.id}`}>Moderation Notes (Optional)</Label>
+                        <Textarea
+                          id={`notes-${pin.id}`}
+                          placeholder="Add any notes about this decision..."
+                          value={moderationNotes[pin.id] || ''}
+                          onChange={(e) =>
+                            setModerationNotes((prev) => ({
+                              ...prev,
+                              [pin.id]: e.target.value,
+                            }))
+                          }
+                          className="mt-1"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          onClick={() => handleModerate(pin.id, 'APPROVE')}
+                          className="flex-1 font-bold text-black"
+                          variant="default"
+                        >
+                          <CheckCircle className="h-4 w-4 mr-2" />
+                          Approve
+                        </Button>
+                        <Button
+                          onClick={() => handleModerate(pin.id, 'REJECT')}
+                          className="flex-1 font-bold text-black"
+                          variant="destructive"
+                        >
+                          <XCircle className="h-4 w-4 mr-2" />
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Secondary Review Actions (only for rejected) */}
+                  {pin.status === 'REJECTED' && (
+                    <div className="space-y-3 border-t pt-4 bg-red-50 dark:bg-red-950/20 p-4 rounded-md">
+                      <p className="text-sm font-semibold text-red-800 dark:text-red-200">
+                        Secondary Review Required
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        This pin has been rejected. You can restore it or permanently delete it from the database.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          onClick={() => handleRestorePin(pin.id)}
+                          className="flex-1 font-bold"
+                          variant="default"
+                        >
+                          <CheckCircle className="h-4 w-4 mr-2" />
+                          Restore & Approve
+                        </Button>
+                        <Button
+                          onClick={() => handlePermanentDelete(pin.id)}
+                          className="flex-1 font-bold text-white"
+                          variant="destructive"
+                          disabled={deletingPinId === pin.id}
+                        >
+                          <XCircle className="h-4 w-4 mr-2" />
+                          {deletingPinId === pin.id ? 'Deleting...' : 'Permanently Delete'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            ))
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

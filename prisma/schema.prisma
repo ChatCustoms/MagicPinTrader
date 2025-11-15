@@ -22,7 +22,8 @@ model User {
   updatedAt      DateTime       @updatedAt
 
   // Relations
-  pinsCreated    Pin[]
+  pinsCreated    Pin[]          @relation("CreatedPins")
+  pinsModerated  Pin[]          @relation("ModeratedPins")
   tradeListings  TradeListing[]
 
   @@index([email])
@@ -30,6 +31,7 @@ model User {
 
 enum UserRole {
   USER
+  MODERATOR
   ADMIN
 }
 
@@ -51,6 +53,12 @@ model Pin {
   priceOriginal     Float?       // Original retail price
   upcSku            String?      @unique // For CSV import idempotency
 
+  // Moderation fields
+  status            PinStatus    @default(PENDING)
+  moderatedById     String?
+  moderatedAt       DateTime?
+  moderationNotes   String?      @db.Text
+
   // Foreign keys
   acquisitionId     String?      @unique
   franchiseId       String?
@@ -62,7 +70,8 @@ model Pin {
   // Relations
   acquisition       Acquisition? @relation(fields: [acquisitionId], references: [id], onDelete: SetNull)
   franchise         Franchise?   @relation(fields: [franchiseId], references: [id], onDelete: SetNull)
-  createdBy         User         @relation(fields: [createdById], references: [id])
+  createdBy         User         @relation(fields: [createdById], references: [id], name: "CreatedPins")
+  moderatedBy       User?        @relation(fields: [moderatedById], references: [id], name: "ModeratedPins")
 
   photos            Photo[]
   sets              PinOnSet[]
@@ -77,6 +86,15 @@ model Pin {
   @@index([manufacturer])
   @@index([franchiseId])
   @@index([createdById])
+  @@index([status])
+  @@index([moderatedById])
+}
+
+enum PinStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PENDING_DELETION  // Rejected once, awaiting secondary review before deletion
 }
 
 // Sets (e.g., "Magic Kingdom 50th Anniversary")

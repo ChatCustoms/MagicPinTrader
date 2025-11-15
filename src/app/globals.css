@@ -60,7 +60,7 @@
   --magic-light-blue: 235 242 252; /* #EBF2FC - Light professional blue background */
 
   /* Light Mode - MagicPinTrader Theme */
-  --background: var(--magic-light-blue);
+  --background: 235 242 252;     /* magic-light-blue */
   --foreground: 30 74 168;       /* magic-blue for text */
   --card: 255 255 255;           /* white cards for contrast */
   --card-foreground: 30 74 168;
@@ -132,9 +132,18 @@
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground antialiased;
+  html {
+    background-color: #ebf2fc !important;
   }
+  body {
+    @apply text-foreground antialiased;
+    background-color: #ebf2fc !important;
+  }
+}
+
+/* Force background color on all pages */
+.bg-background {
+  background-color: #ebf2fc !important;
 }
 
 @layer components {

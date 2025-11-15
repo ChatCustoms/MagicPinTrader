@@ -20,7 +20,8 @@ import {
   Upload,
   Layers,
   LogOut,
-  User
+  User,
+  ShieldCheck
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -32,9 +33,19 @@ const navigation = [
   { name: 'Import', href: '/import', icon: Upload },
 ];
 
+const moderatorNavigation = [
+  { name: 'Moderation', href: '/moderation', icon: ShieldCheck },
+];
+
 export function Navbar() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
+
+  // Determine if user is moderator or admin
+  const isModerator = session?.user?.role === 'MODERATOR' || session?.user?.role === 'ADMIN';
+
+  // Combine navigation items based on user role
+  const navItems = isModerator ? [...navigation, ...moderatorNavigation] : navigation;
 
   if (status === 'loading') {
     return null;
@@ -68,7 +79,7 @@ export function Navbar() {
               </span>
             </Link>
             <div className="hidden sm:ml-8 sm:flex sm:space-x-1">
-              {navigation.map((item) => {
+              {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname?.startsWith(item.href);
                 return (
@@ -107,7 +118,7 @@ export function Navbar() {
                   </Avatar>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuContent align="end" className="w-56 border-border" style={{ backgroundColor: '#ffffff' }}>
                 <div className="flex items-center justify-start gap-2 p-2">
                   <div className="flex flex-col space-y-1">
                     <p className="text-sm font-medium">{session.user?.name}</p>
@@ -126,7 +137,7 @@ export function Navbar() {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className="cursor-pointer text-destructive focus:text-destructive"
-                  onClick={() => signOut({ callbackUrl: '/auth/signin' })}
+                  onClick={() => signOut({ redirect: true, callbackUrl: window.location.origin + '/auth/signin' })}
                 >
                   <LogOut className="mr-2 h-4 w-4" />
                   Sign out
@@ -140,7 +151,7 @@ export function Navbar() {
       {/* Mobile navigation */}
       <div className="sm:hidden">
         <div className="space-y-1 pb-3 pt-2 bg-primary/95">
-          {navigation.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = pathname?.startsWith(item.href);
             return (

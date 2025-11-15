@@ -34,6 +34,17 @@ export async function GET(req: NextRequest) {
     // Build where clause
     const where: any = {};
 
+    // Only show approved pins to regular users
+    if (session?.user?.role === 'ADMIN' || session?.user?.role === 'MODERATOR') {
+      // Moderators and admins can see all pins
+      if (searchParams.get('status')) {
+        where.status = searchParams.get('status');
+      }
+    } else {
+      // Regular users only see approved pins
+      where.status = 'APPROVED';
+    }
+
     if (filters.search) {
       where.OR = [
         { title: { contains: filters.search, mode: 'insensitive' } },
@@ -159,11 +170,52 @@ export async function POST(req: NextRequest) {
     if (data.upcSku) {
       const existing = await prisma.pin.findUnique({
         where: { upcSku: data.upcSku },
+        select: {
+          id: true,
+          title: true,
+          manufacturer: true,
+          status: true,
+        },
       });
       if (existing) {
         return NextResponse.json(
-          { error: 'Pin with this UPC/SKU already exists' },
+          {
+            error: 'Pin with this UPC/SKU already exists',
+            existingPin: existing,
+          },
           { status: 409 }
+        );
+      }
+    }
+
+    // Check for similar pins by title and manufacturer
+    if (data.title && data.manufacturer) {
+      const similarPins = await prisma.pin.findMany({
+        where: {
+          AND: [
+            { title: { contains: data.title, mode: 'insensitive' } },
+            { manufacturer: { contains: data.manufacturer, mode: 'insensitive' } },
+          ],
+          status: { in: ['PENDING', 'APPROVED'] }, // Don't show rejected pins
+        },
+        select: {
+          id: true,
+          title: true,
+          manufacturer: true,
+          releaseYear: true,
+          status: true,
+        },
+        take: 5,
+      });
+
+      if (similarPins.length > 0) {
+        return NextResponse.json(
+          {
+            warning: 'Similar pins found',
+            similarPins,
+            message: 'Please verify this is not a duplicate before proceeding',
+          },
+          { status: 200 }
         );
       }
     }
@@ -187,6 +239,7 @@ export async function POST(req: NextRequest) {
         upcSku: data.upcSku || null,
         franchiseId: data.franchiseId || null,
         createdById: session.user.id,
+        status: 'PENDING', // All new pins are pending moderation
 
         // Create acquisition if provided
         ...(data.acquisition && {
@@ -251,7 +304,10 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json(pin, { status: 201 });
+    return NextResponse.json({
+      pin,
+      message: 'Pin submitted for moderation. You will be notified once it is reviewed.',
+    }, { status: 201 });
   } catch (error) {
     console.error('Error creating pin:', error);
     return NextResponse.json(

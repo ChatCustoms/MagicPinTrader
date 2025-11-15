@@ -1,20 +1,41 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ArrowLeft, Save, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { ArrowLeft, Save, Sparkles, Image as ImageIcon, Search, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { PhotoUpload } from '@/components/pins/photo-upload';
+
+interface PinSuggestion {
+  id: string;
+  title: string;
+  manufacturer?: string;
+  releaseYear?: number;
+  upcSku?: string;
+  isLimitedEdition: boolean;
+  editionSize?: number;
+  finish?: string;
+  colorway?: string;
+  dimensions?: string;
+  photos: { url: string }[];
+  franchise?: { id: string; name: string };
+}
 
 export default function NewPinPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<PinSuggestion[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [similarPins, setSimilarPins] = useState<any[]>([]);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -24,9 +45,54 @@ export default function NewPinPage() {
     manufacturer: '',
   });
 
+  // Search for existing pins as user types in title
+  useEffect(() => {
+    const debounce = setTimeout(() => {
+      if (searchQuery.length >= 2) {
+        searchPins(searchQuery);
+      } else {
+        setSuggestions([]);
+        setShowSuggestions(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(debounce);
+  }, [searchQuery]);
+
+  const searchPins = async (query: string) => {
+    setSearching(true);
+    try {
+      const res = await fetch(`/api/pins/search?q=${encodeURIComponent(query)}&limit=5`);
+      if (!res.ok) throw new Error('Search failed');
+
+      const data = await res.json();
+      setSuggestions(data.suggestions || []);
+      setShowSuggestions(data.suggestions.length > 0);
+    } catch (error) {
+      console.error('Error searching pins:', error);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const fillFromSuggestion = (pin: PinSuggestion) => {
+    setFormData({
+      title: pin.title,
+      description: '',
+      manufacturer: pin.manufacturer || '',
+      releaseYear: pin.releaseYear?.toString() || '',
+      isLimitedEdition: pin.isLimitedEdition,
+      editionSize: pin.editionSize?.toString() || '',
+    });
+    setSearchQuery(pin.title);
+    setShowSuggestions(false);
+    toast.info('Fields auto-filled from existing pin. Please add your acquisition details.');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setSimilarPins([]);
 
     try {
       const payload = {
@@ -45,14 +111,32 @@ export default function NewPinPage() {
         body: JSON.stringify(payload),
       });
 
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || 'Failed to create pin');
+      const data = await res.json();
+
+      if (res.status === 409) {
+        // Duplicate found
+        toast.error(data.error);
+        if (data.existingPin) {
+          toast.info('This pin already exists in the database.');
+        }
+        setLoading(false);
+        return;
       }
 
-      const newPin = await res.json();
-      toast.success('Pin created successfully!');
-      router.push(`/pins/${newPin.id}`);
+      if (res.status === 200 && data.warning) {
+        // Similar pins found - show warning
+        setSimilarPins(data.similarPins || []);
+        toast.warning(data.message);
+        setLoading(false);
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to create pin');
+      }
+
+      toast.success(data.message || 'Pin submitted for moderation!');
+      router.push('/dashboard');
     } catch (error: any) {
       toast.error(error.message || 'Failed to create pin');
     } finally {
@@ -72,9 +156,46 @@ export default function NewPinPage() {
         </Button>
         <h1 className="font-heading text-4xl font-bold text-primary">Add New Pin</h1>
         <p className="text-muted-foreground mt-2">
-          Add a new pin to your collection
+          Search for existing pins first to avoid duplicates. Your submission will be reviewed by moderators.
         </p>
       </div>
+
+      {/* Similar Pins Warning */}
+      {similarPins.length > 0 && (
+        <Card className="border-magic-gold bg-magic-gold/10">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-magic-gold">
+              <AlertCircle className="h-5 w-5" />
+              Similar Pins Found
+            </CardTitle>
+            <CardDescription>
+              We found pins that might be duplicates. Please review before proceeding.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {similarPins.map((pin: any) => (
+              <div key={pin.id} className="flex items-center justify-between p-3 bg-background rounded-md">
+                <div>
+                  <p className="font-semibold">{pin.title}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {pin.manufacturer} {pin.releaseYear && `• ${pin.releaseYear}`}
+                  </p>
+                </div>
+                <Badge>{pin.status}</Badge>
+              </div>
+            ))}
+            <div className="flex gap-2 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => setSimilarPins([])}
+                className="flex-1"
+              >
+                Go Back
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Form */}
       <form onSubmit={handleSubmit}>
@@ -96,19 +217,57 @@ export default function NewPinPage() {
               <PhotoUpload photos={photos} onPhotosChange={setPhotos} />
             </div>
 
-            {/* Title */}
-            <div className="space-y-2">
+            {/* Title with Autocomplete */}
+            <div className="space-y-2 relative">
               <Label htmlFor="title" className="text-card-foreground font-semibold">
                 Title <span className="text-magic-red">*</span>
               </Label>
-              <Input
-                id="title"
-                required
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                placeholder="Mickey Mouse 50th Anniversary"
-                className="border-border focus:border-primary focus:ring-primary"
-              />
+              <div className="relative">
+                <Input
+                  id="title"
+                  required
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setFormData({ ...formData, title: e.target.value });
+                  }}
+                  placeholder="Start typing pin name to search..."
+                  className="border-border focus:border-primary focus:ring-primary pr-10"
+                />
+                {searching && (
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
+                  </div>
+                )}
+                {!searching && searchQuery.length >= 2 && (
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                )}
+              </div>
+
+              {/* Autocomplete Suggestions */}
+              {showSuggestions && suggestions.length > 0 && (
+                <Card className="absolute z-10 w-full mt-1 max-h-64 overflow-y-auto shadow-lg">
+                  <CardContent className="p-2 space-y-1">
+                    <p className="text-xs text-muted-foreground px-2 py-1">
+                      Found existing pins - click to auto-fill:
+                    </p>
+                    {suggestions.map((pin) => (
+                      <button
+                        key={pin.id}
+                        type="button"
+                        onClick={() => fillFromSuggestion(pin)}
+                        className="w-full text-left p-3 hover:bg-accent rounded-md transition-colors"
+                      >
+                        <div className="font-semibold">{pin.title}</div>
+                        <div className="text-sm text-muted-foreground">
+                          {pin.manufacturer} {pin.releaseYear && `• ${pin.releaseYear}`}
+                          {pin.isLimitedEdition && ' • Limited Edition'}
+                        </div>
+                      </button>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
             </div>
 
             {/* Description */}
