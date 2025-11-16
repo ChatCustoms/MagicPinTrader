@@ -5,6 +5,7 @@ import { prisma } from './prisma';
 import { loginSchema } from './validations';
 
 export const authConfig: NextAuthConfig = {
+  trustHost: true,
   providers: [
     Credentials({
       credentials: {
