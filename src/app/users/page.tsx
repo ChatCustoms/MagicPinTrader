@@ -113,10 +113,10 @@ export default function UsersPage() {
   const isAdmin = session?.user?.role === 'ADMIN';
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold">User Management</h1>
-        <p className="text-muted-foreground mt-2">
+    <div className="container mx-auto px-4 py-6 md:py-8">
+      <div className="mb-6 md:mb-8">
+        <h1 className="text-2xl md:text-3xl font-bold">User Management</h1>
+        <p className="text-muted-foreground mt-2 text-sm md:text-base">
           {isAdmin
             ? 'Manage user accounts and roles'
             : 'View user accounts (Moderator view - read only)'}
@@ -125,7 +125,7 @@ export default function UsersPage() {
 
       <div className="bg-card rounded-lg border shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="w-full min-w-[640px]">
             <thead className="bg-muted/50 border-b">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -220,7 +220,7 @@ export default function UsersPage() {
         )}
       </div>
 
-      <div className="mt-6 text-sm text-muted-foreground">
+      <div className="mt-4 md:mt-6 text-sm text-muted-foreground px-2 md:px-0">
         <p>Total users: {users.length}</p>
       </div>
     </div>

@@ -185,7 +185,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-6 px-4 sm:px-0">
       {/* Header */}
       <div>
         <Button variant="ghost" asChild className="mb-4 -ml-4">
@@ -194,8 +194,8 @@ export default function ProfilePage() {
             Back to Dashboard
           </Link>
         </Button>
-        <h1 className="font-heading text-4xl font-bold text-primary">Profile</h1>
-        <p className="text-muted-foreground mt-2">
+        <h1 className="font-heading text-2xl md:text-4xl font-bold text-primary">Profile</h1>
+        <p className="text-muted-foreground mt-2 text-sm md:text-base">
           Manage your account settings
         </p>
       </div>
@@ -211,8 +211,8 @@ export default function ProfilePage() {
             {/* Profile Picture */}
             <div className="space-y-4">
               <Label className="text-card-foreground font-semibold">Profile Picture</Label>
-              <div className="flex items-center gap-6">
-                <Avatar className="h-24 w-24 border-4 border-magic-gold">
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+                <Avatar className="h-24 w-24 border-4 border-magic-gold flex-shrink-0">
                   {previewImage ? (
                     <AvatarImage src={previewImage} alt={profileData.name} />
                   ) : (
@@ -222,7 +222,7 @@ export default function ProfilePage() {
                   )}
                 </Avatar>
 
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 w-full sm:w-auto">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -325,11 +325,11 @@ export default function ProfilePage() {
             </div>
 
             {/* Actions */}
-            <div className="flex gap-3 pt-4 border-t border-border">
+            <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-border">
               <Button
                 type="submit"
                 disabled={saving || !formData.name}
-                className="bg-secondary text-secondary-foreground hover:bg-accent"
+                className="bg-secondary text-secondary-foreground hover:bg-accent w-full sm:w-auto"
               >
                 <Save className="mr-2 h-4 w-4" />
                 {saving ? 'Saving...' : 'Save Changes'}
@@ -338,7 +338,7 @@ export default function ProfilePage() {
                 type="button"
                 variant="outline"
                 onClick={() => router.back()}
-                className="border-border hover:bg-card"
+                className="border-border hover:bg-card w-full sm:w-auto"
               >
                 Cancel
               </Button>

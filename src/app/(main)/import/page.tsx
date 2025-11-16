@@ -78,8 +78,8 @@ Cinderella Castle,2020,false,,WDI,Disney Parks,Castle Series,Cinderella,Park Exc
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="font-heading text-4xl font-bold text-primary">Import Pins</h1>
-        <p className="mt-2 text-muted-foreground">
+        <h1 className="font-heading text-2xl md:text-4xl font-bold text-primary">Import Pins</h1>
+        <p className="mt-2 text-muted-foreground text-sm md:text-base">
           Bulk import your pin collection from a CSV file
         </p>
       </div>
@@ -176,18 +176,18 @@ Cinderella Castle,2020,false,,WDI,Disney Parks,Castle Series,Cinderella,Park Exc
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-2 justify-center">
+                <div className="flex flex-col sm:flex-row gap-2 justify-center">
                   <Button
                     onClick={() => fileInputRef.current?.click()}
                     variant="outline"
-                    className="border-border"
+                    className="border-border w-full sm:w-auto"
                   >
                     Change File
                   </Button>
                   <Button
                     onClick={handleImport}
                     disabled={importing}
-                    className="bg-secondary text-secondary-foreground hover:bg-accent"
+                    className="bg-secondary text-secondary-foreground hover:bg-accent w-full sm:w-auto"
                   >
                     <Upload className="mr-2 h-4 w-4" />
                     {importing ? 'Importing...' : 'Import Pins'}
@@ -248,12 +248,12 @@ Cinderella Castle,2020,false,,WDI,Disney Parks,Castle Series,Cinderella,Park Exc
             {result.errors && result.errors.length > 0 && (
               <div className="mt-4">
                 <div className="flex items-center gap-2 mb-2">
-                  <AlertCircle className="h-4 w-4 text-magic-red" />
+                  <AlertCircle className="h-4 w-4 text-magic-red flex-shrink-0" />
                   <h4 className="font-semibold text-card-foreground">Errors:</h4>
                 </div>
-                <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">
+                <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground break-words">
                   {result.errors.map((error, i) => (
-                    <li key={i}>{error}</li>
+                    <li key={i} className="break-words">{error}</li>
                   ))}
                 </ul>
               </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -22,7 +23,9 @@ import {
   LogOut,
   User,
   ShieldCheck,
-  Users
+  Users,
+  Menu,
+  X
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -42,6 +45,7 @@ const moderatorNavigation = [
 export function Navbar() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Determine if user is moderator or admin
   const isModerator = session?.user?.role === 'MODERATOR' || session?.user?.role === 'ADMIN';
@@ -66,21 +70,21 @@ export function Navbar() {
   return (
     <nav className="border-b border-border bg-primary shadow-md">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-24 justify-between">
-          <div className="flex">
-            <Link href="/dashboard" className="flex flex-shrink-0 items-center gap-3 py-2">
+        <div className="flex h-16 sm:h-20 lg:h-24 justify-between items-center">
+          <div className="flex items-center">
+            <Link href="/dashboard" className="flex flex-shrink-0 items-center gap-2 sm:gap-3">
               <Image
                 src="/Logo.png"
                 alt="MagicPinTrader Logo"
-                width={120}
-                height={120}
-                className="object-contain"
+                width={60}
+                height={60}
+                className="object-contain sm:w-20 sm:h-20 lg:w-[120px] lg:h-[120px]"
               />
-              <span className="font-heading text-2xl font-bold text-primary-foreground">
+              <span className="font-heading text-lg sm:text-xl lg:text-2xl font-bold text-primary-foreground hidden xs:block">
                 MagicPinTrader
               </span>
             </Link>
-            <div className="hidden sm:ml-8 sm:flex sm:space-x-1">
+            <div className="hidden lg:ml-8 lg:flex lg:space-x-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname?.startsWith(item.href);
@@ -102,7 +106,23 @@ export function Navbar() {
               })}
             </div>
           </div>
-          <div className="flex items-center">
+          <div className="flex items-center gap-2">
+            {/* Mobile menu button */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="lg:hidden text-primary-foreground hover:bg-primary-foreground/10"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle menu"
+            >
+              {mobileMenuOpen ? (
+                <X className="h-6 w-6" />
+              ) : (
+                <Menu className="h-6 w-6" />
+              )}
+            </Button>
+
+            {/* User dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-10 w-10 rounded-full hover:bg-primary-foreground/10">
@@ -151,31 +171,34 @@ export function Navbar() {
       </div>
 
       {/* Mobile navigation */}
-      <div className="sm:hidden">
-        <div className="space-y-1 pb-3 pt-2 bg-primary/95">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = pathname?.startsWith(item.href);
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                className={cn(
-                  'block border-l-4 py-2 pl-3 pr-4 text-base font-medium',
-                  isActive
-                    ? 'border-magic-gold bg-primary-foreground/10 text-primary-foreground'
-                    : 'border-transparent text-primary-foreground/80 hover:border-primary-foreground/30 hover:bg-primary-foreground/5'
-                )}
-              >
-                <div className="flex items-center">
-                  <Icon className="mr-3 h-5 w-5" />
-                  {item.name}
-                </div>
-              </Link>
-            );
-          })}
+      {mobileMenuOpen && (
+        <div className="lg:hidden border-t border-primary-foreground/10">
+          <div className="space-y-1 pb-3 pt-2 bg-primary/95">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = pathname?.startsWith(item.href);
+              return (
+                <Link
+                  key={item.name}
+                  href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={cn(
+                    'block border-l-4 py-3 pl-4 pr-4 text-base font-medium',
+                    isActive
+                      ? 'border-magic-gold bg-primary-foreground/10 text-primary-foreground'
+                      : 'border-transparent text-primary-foreground/80 hover:border-primary-foreground/30 hover:bg-primary-foreground/5'
+                  )}
+                >
+                  <div className="flex items-center">
+                    <Icon className="mr-3 h-5 w-5" />
+                    {item.name}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </nav>
   );
 }

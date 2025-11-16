@@ -191,8 +191,8 @@ export default function ModerationPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold text-foreground">Pin Moderation</h1>
-        <p className="text-muted-foreground mt-2">
+        <h1 className="text-2xl md:text-3xl font-bold text-foreground">Pin Moderation</h1>
+        <p className="text-muted-foreground mt-2 text-sm md:text-base">
           Review and approve pin submissions from the community
         </p>
       </div>
@@ -260,13 +260,13 @@ export default function ModerationPage() {
                 <CardContent className="space-y-4">
                   {/* Photos */}
                   {pin.photos && pin.photos.length > 0 && (
-                    <div className="flex gap-2 overflow-x-auto">
+                    <div className="flex gap-2 overflow-x-auto pb-2">
                       {pin.photos.map((photo, idx) => (
                         <img
                           key={idx}
                           src={photo.url}
                           alt={photo.alt || pin.title}
-                          className="h-32 w-32 object-cover rounded-md border"
+                          className="h-24 w-24 sm:h-32 sm:w-32 object-cover rounded-md border flex-shrink-0"
                         />
                       ))}
                     </div>
@@ -281,7 +281,7 @@ export default function ModerationPage() {
                   )}
 
                   {/* Details Grid */}
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     {pin.upcSku && (
                       <div>
                         <p className="font-semibold">UPC/SKU</p>
@@ -402,7 +402,7 @@ export default function ModerationPage() {
                           className="mt-1"
                         />
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <Button
                           onClick={() => handleModerate(pin.id, 'APPROVE')}
                           className="flex-1 font-bold text-black"
@@ -432,7 +432,7 @@ export default function ModerationPage() {
                       <p className="text-sm text-muted-foreground">
                         This pin has been rejected. You can restore it or permanently delete it from the database.
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <Button
                           onClick={() => handleRestorePin(pin.id)}
                           className="flex-1 font-bold"
