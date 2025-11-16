@@ -21,7 +21,8 @@ import {
   Layers,
   LogOut,
   User,
-  ShieldCheck
+  ShieldCheck,
+  Users
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +36,7 @@ const navigation = [
 
 const moderatorNavigation = [
   { name: 'Moderation', href: '/moderation', icon: ShieldCheck },
+  { name: 'Users', href: '/users', icon: Users },
 ];
 
 export function Navbar() {
