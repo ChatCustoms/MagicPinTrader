@@ -1,5 +1,5 @@
 // Disney Pin Collection - Prisma Schema
-// Database: PostgreSQL
+// Database: PostgreSQL (Supabase)
 
 generator client {
   provider      = "prisma-client-js"
