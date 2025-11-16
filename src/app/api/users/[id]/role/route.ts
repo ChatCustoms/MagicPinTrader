@@ -10,7 +10,7 @@ const roleSchema = z.object({
 // PATCH /api/users/[id]/role - Update user role (ADMIN only)
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const session = await auth();
@@ -38,7 +38,7 @@ export async function PATCH(
     }
 
     const { role } = validated.data;
-    const userId = params.id;
+    const { id: userId } = await params;
 
     // Prevent admin from changing their own role
     if (userId === session.user.id) {
