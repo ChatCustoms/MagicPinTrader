@@ -1,4 +1,11 @@
-export { auth as middleware } from './lib/auth';
+import { NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+
+export function middleware(request: NextRequest) {
+  // Let NextAuth handle authentication via API routes
+  // We'll handle auth checks in individual pages instead
+  return NextResponse.next();
+}
 
 export const config = {
   matcher: [
@@ -8,5 +15,6 @@ export const config = {
     '/trade/:path*',
     '/import/:path*',
     '/profile/:path*',
+    '/admin/:path*',
   ],
 };
