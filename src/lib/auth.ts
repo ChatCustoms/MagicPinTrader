@@ -67,6 +67,24 @@ export const authConfig: NextAuthConfig = {
       }
       return session;
     },
+    authorized({ auth, request: { nextUrl } }) {
+      const isLoggedIn = !!auth?.user;
+      const isOnDashboard = nextUrl.pathname.startsWith('/dashboard');
+      const isOnPins = nextUrl.pathname.startsWith('/pins');
+      const isOnSets = nextUrl.pathname.startsWith('/sets');
+      const isOnTrade = nextUrl.pathname.startsWith('/trade');
+      const isOnImport = nextUrl.pathname.startsWith('/import');
+      const isOnProfile = nextUrl.pathname.startsWith('/profile');
+      const isOnAdmin = nextUrl.pathname.startsWith('/admin');
+
+      const isProtectedRoute = isOnDashboard || isOnPins || isOnSets || isOnTrade || isOnImport || isOnProfile || isOnAdmin;
+
+      if (isProtectedRoute && !isLoggedIn) {
+        return false; // Redirect to sign-in
+      }
+
+      return true;
+    },
   },
   pages: {
     signIn: '/auth/signin',
