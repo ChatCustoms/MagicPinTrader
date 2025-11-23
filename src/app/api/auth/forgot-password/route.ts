@@ -122,8 +122,15 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('[FORGOT PASSWORD] Error:', error);
+    // Include error details in development/debugging
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    console.error('[FORGOT PASSWORD] Error message:', errorMessage);
     return NextResponse.json(
-      { error: 'An error occurred. Please try again later.' },
+      {
+        error: 'An error occurred. Please try again later.',
+        // Remove this debug line in production after fixing
+        debug: process.env.NODE_ENV === 'development' ? errorMessage : undefined
+      },
       { status: 500 }
     );
   }
