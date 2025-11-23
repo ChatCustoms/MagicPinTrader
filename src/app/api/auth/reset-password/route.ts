@@ -30,7 +30,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { hash } from 'bcryptjs';
-import * as z from 'zod/v4';
+import { z } from 'zod';
 
 // Validation schema for the request
 const resetPasswordSchema = z.object({
