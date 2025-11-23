@@ -16,9 +16,6 @@
 
 import { Resend } from 'resend';
 
-// Initialize Resend client
-const resend = new Resend(process.env.RESEND_API_KEY);
-
 // Get the app URL for links in emails
 const getAppUrl = () => {
   return process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -32,6 +29,10 @@ const getAppUrl = () => {
  * @returns Promise resolving to the send result
  */
 export async function sendPasswordResetEmail(email: string, token: string) {
+  // Initialize Resend client at runtime (not at module load time)
+  // This prevents build errors when env variables aren't available during static analysis
+  const resend = new Resend(process.env.RESEND_API_KEY);
+
   const resetLink = `${getAppUrl()}/auth/reset-password?token=${token}`;
 
   try {
