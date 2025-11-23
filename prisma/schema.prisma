@@ -36,6 +36,18 @@ enum UserRole {
   ADMIN
 }
 
+// Password reset tokens for email-based password recovery
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([email])
+  @@index([token])
+}
+
 // Main Pin entity
 model Pin {
   id                String       @id @default(cuid())
