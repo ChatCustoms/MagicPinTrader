@@ -28,11 +28,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { randomBytes } from 'crypto';
-import { z } from 'zod';
+import * as z from 'zod/v4';
 
 // Validation schema for the request
 const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email address'),
+  email: z.email('Invalid email address'),
 });
 
 export async function POST(req: NextRequest) {
