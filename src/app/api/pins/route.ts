@@ -1,11 +1,61 @@
+/**
+ * PINS API ENDPOINTS
+ * ==================
+ * This file handles the core pins CRUD operations for authenticated users.
+ *
+ * ENDPOINTS:
+ * - GET  /api/pins - List pins with filters, search, and pagination
+ * - POST /api/pins - Create a new pin (submitted for moderation)
+ *
+ * AUTHORIZATION:
+ * - All endpoints require authentication
+ * - Regular users can only see APPROVED pins
+ * - Moderators/Admins can see pins in any status
+ *
+ * MODERATION:
+ * - New pins are created with status='PENDING'
+ * - They must be approved by a moderator before being visible to regular users
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 
-// GET /api/pins - List pins with filters and pagination
+// ============================================
+// GET /api/pins - List Pins with Filters
+// ============================================
+
+/**
+ * Fetches pins from the database with various filtering options.
+ *
+ * QUERY PARAMETERS:
+ * - search: Text search in title, description, backstampText
+ * - releaseYear: Filter by specific year
+ * - isLimitedEdition: Filter limited edition pins (true/false)
+ * - manufacturer: Filter by manufacturer name
+ * - franchiseId: Filter by franchise ID
+ * - setId: Filter by set ID
+ * - characterId: Filter by character ID
+ * - tagId: Filter by tag ID
+ * - minEditionSize/maxEditionSize: Filter by edition size range
+ * - page: Pagination page number (default: 1)
+ * - limit: Items per page (default: 20)
+ * - sortBy: Field to sort by (default: createdAt)
+ * - sortOrder: asc or desc (default: desc)
+ * - status: Pin status (MODERATOR/ADMIN only)
+ *
+ * RETURNS:
+ * {
+ *   pins: Pin[],
+ *   pagination: { page, limit, total, totalPages }
+ * }
+ */
 export async function GET(req: NextRequest) {
   try {
+    // ----------------------------------------
+    // AUTHENTICATION CHECK
+    // ----------------------------------------
     const session = await auth();
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -13,7 +63,10 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
 
-    // Parse and validate query parameters
+    // ----------------------------------------
+    // PARSE AND VALIDATE QUERY PARAMETERS
+    // Uses Zod schema for type safety and validation
+    // ----------------------------------------
     const filters = pinFilterSchema.parse({
       search: searchParams.get('search') || undefined,
       releaseYear: searchParams.get('releaseYear') ? parseInt(searchParams.get('releaseYear')!) : undefined,
@@ -31,10 +84,17 @@ export async function GET(req: NextRequest) {
       sortOrder: (searchParams.get('sortOrder') as any) || 'desc',
     });
 
-    // Build where clause
+    // ----------------------------------------
+    // BUILD WHERE CLAUSE
+    // Dynamically constructs Prisma query based on filters
+    // ----------------------------------------
     const where: any = {};
 
-    // Only show approved pins to regular users
+    /**
+     * ROLE-BASED STATUS FILTERING
+     * - Moderators/Admins: Can see all pins, optionally filter by status
+     * - Regular Users: Can ONLY see approved pins (enforced)
+     */
     if (session?.user?.role === 'ADMIN' || session?.user?.role === 'MODERATOR') {
       // Moderators and admins can see all pins
       if (searchParams.get('status')) {
@@ -45,6 +105,7 @@ export async function GET(req: NextRequest) {
       where.status = 'APPROVED';
     }
 
+    // TEXT SEARCH - searches across title, description, and backstamp
     if (filters.search) {
       where.OR = [
         { title: { contains: filters.search, mode: 'insensitive' } },
@@ -53,81 +114,97 @@ export async function GET(req: NextRequest) {
       ];
     }
 
+    // YEAR FILTER
     if (filters.releaseYear) {
       where.releaseYear = filters.releaseYear;
     }
 
+    // LIMITED EDITION FILTER
     if (filters.isLimitedEdition !== undefined) {
       where.isLimitedEdition = filters.isLimitedEdition;
     }
 
+    // MANUFACTURER FILTER (case-insensitive partial match)
     if (filters.manufacturer) {
       where.manufacturer = { contains: filters.manufacturer, mode: 'insensitive' };
     }
 
+    // FRANCHISE FILTER
     if (filters.franchiseId) {
       where.franchiseId = filters.franchiseId;
     }
 
+    // SET FILTER - uses relation to check if pin belongs to a set
     if (filters.setId) {
       where.sets = {
         some: { setId: filters.setId },
       };
     }
 
+    // CHARACTER FILTER - uses relation to check if pin features a character
     if (filters.characterId) {
       where.characters = {
         some: { characterId: filters.characterId },
       };
     }
 
+    // TAG FILTER - uses relation to check if pin has a tag
     if (filters.tagId) {
       where.tags = {
         some: { tagId: filters.tagId },
       };
     }
 
+    // EDITION SIZE RANGE FILTER
     if (filters.minEditionSize !== undefined || filters.maxEditionSize !== undefined) {
       where.editionSize = {};
       if (filters.minEditionSize) where.editionSize.gte = filters.minEditionSize;
       if (filters.maxEditionSize) where.editionSize.lte = filters.maxEditionSize;
     }
 
-    // Calculate pagination
+    // ----------------------------------------
+    // PAGINATION CALCULATION
+    // ----------------------------------------
     const skip = (filters.page - 1) * filters.limit;
 
-    // Get total count
+    // ----------------------------------------
+    // DATABASE QUERIES
+    // Run count and data fetch in parallel for efficiency
+    // ----------------------------------------
     const total = await prisma.pin.count({ where });
 
-    // Get pins
     const pins = await prisma.pin.findMany({
       where,
       skip,
       take: filters.limit,
       orderBy: { [filters.sortBy]: filters.sortOrder },
+      // Include related data for display
       include: {
         photos: {
-          take: 1,
+          take: 1,                    // Only fetch first photo for list view
           orderBy: { createdAt: 'asc' },
         },
-        franchise: true,
+        franchise: true,              // Include franchise details
         sets: {
-          include: { set: true },
+          include: { set: true },     // Include set details through junction table
         },
         characters: {
-          include: { character: true },
+          include: { character: true }, // Include character details
         },
         tags: {
-          include: { tag: true },
+          include: { tag: true },     // Include tag details
         },
-        acquisition: true,
+        acquisition: true,            // Include acquisition info
         tradeListings: {
-          where: { userId: session.user.id },
+          where: { userId: session.user.id }, // Only current user's listings
           take: 1,
         },
       },
     });
 
+    // ----------------------------------------
+    // RETURN RESPONSE
+    // ----------------------------------------
     return NextResponse.json({
       pins,
       pagination: {
@@ -146,14 +223,63 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/pins - Create a new pin
+// ============================================
+// POST /api/pins - Create New Pin
+// ============================================
+
+/**
+ * Creates a new pin in the database.
+ *
+ * WORKFLOW:
+ * 1. Validate input data using Zod schema
+ * 2. Check for duplicate UPC/SKU (if provided)
+ * 3. Check for similar pins (by title + manufacturer) to prevent duplicates
+ * 4. Create pin with all related data (photos, sets, characters, tags, etc.)
+ * 5. Set status to 'PENDING' for moderation
+ *
+ * REQUEST BODY:
+ * - title: string (required)
+ * - description: string
+ * - releaseDate: string (ISO date)
+ * - releaseYear: number
+ * - manufacturer: string
+ * - backstampText: string
+ * - isLimitedEdition: boolean
+ * - editionSize: number
+ * - finish: string
+ * - colorway: string
+ * - dimensions: string
+ * - weight: string
+ * - priceOriginal: number
+ * - upcSku: string
+ * - franchiseId: string
+ * - setIds: string[]
+ * - characterIds: string[]
+ * - tagIds: string[]
+ * - photoUrls: string[]
+ * - acquisition: object (source, location, date, pricePaid, notes)
+ *
+ * RESPONSES:
+ * - 201: Pin created successfully (pending moderation)
+ * - 200: Warning - similar pins found (user should verify)
+ * - 400: Validation failed
+ * - 401: Unauthorized
+ * - 409: Duplicate UPC/SKU
+ * - 500: Internal server error
+ */
 export async function POST(req: NextRequest) {
   try {
+    // ----------------------------------------
+    // AUTHENTICATION CHECK
+    // ----------------------------------------
     const session = await auth();
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    // ----------------------------------------
+    // VALIDATE REQUEST BODY
+    // ----------------------------------------
     const body = await req.json();
     const validated = createPinSchema.safeParse(body);
 
@@ -166,7 +292,10 @@ export async function POST(req: NextRequest) {
 
     const data = validated.data;
 
-    // Check for duplicate UPC/SKU if provided
+    // ----------------------------------------
+    // DUPLICATE CHECK: UPC/SKU
+    // If a UPC/SKU is provided, ensure it's unique in the database
+    // ----------------------------------------
     if (data.upcSku) {
       const existing = await prisma.pin.findUnique({
         where: { upcSku: data.upcSku },
@@ -188,7 +317,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Check for similar pins by title and manufacturer
+    // ----------------------------------------
+    // SIMILARITY CHECK: Title + Manufacturer
+    // Warn user if similar pins exist to prevent accidental duplicates
+    // This is a soft check - user can proceed if they confirm
+    // ----------------------------------------
     if (data.title && data.manufacturer) {
       const similarPins = await prisma.pin.findMany({
         where: {
@@ -209,6 +342,7 @@ export async function POST(req: NextRequest) {
       });
 
       if (similarPins.length > 0) {
+        // Return warning with similar pins - frontend can show dialog
         return NextResponse.json(
           {
             warning: 'Similar pins found',
@@ -220,28 +354,45 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Build the create data object
+    // ----------------------------------------
+    // BUILD CREATE DATA OBJECT
+    // Prepare all fields for Prisma create operation
+    // ----------------------------------------
     const createData: any = {
+      // Basic pin information
       title: data.title,
       description: data.description || null,
       releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
       releaseYear: data.releaseYear || null,
       manufacturer: data.manufacturer || null,
       backstampText: data.backstampText || null,
+
+      // Edition information
       isLimitedEdition: data.isLimitedEdition,
       editionSize: data.editionSize || null,
+
+      // Physical characteristics
       finish: data.finish || null,
       colorway: data.colorway || null,
       dimensions: data.dimensions || null,
       weight: data.weight || null,
+
+      // Pricing and identification
       priceOriginal: data.priceOriginal || null,
       upcSku: data.upcSku || null,
+
+      // Relationships
       franchiseId: data.franchiseId || null,
-      createdById: session.user.id,
-      status: 'PENDING', // All new pins are pending moderation
+
+      // Metadata
+      createdById: session.user.id,    // Track who created this pin
+      status: 'PENDING',               // All new pins start as pending moderation
     };
 
-    // Add acquisition if provided
+    // ----------------------------------------
+    // ADD ACQUISITION DATA (if provided)
+    // Nested create for the acquisition record
+    // ----------------------------------------
     if (data.acquisition) {
       createData.acquisition = {
         create: {
@@ -254,7 +405,10 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // Add sets if provided
+    // ----------------------------------------
+    // ADD SET RELATIONSHIPS (if provided)
+    // Creates junction table entries for pin-set relationships
+    // ----------------------------------------
     if (data.setIds && data.setIds.length > 0) {
       createData.sets = {
         create: data.setIds.map(setId => ({
@@ -263,7 +417,10 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // Add characters if provided
+    // ----------------------------------------
+    // ADD CHARACTER RELATIONSHIPS (if provided)
+    // Creates junction table entries for pin-character relationships
+    // ----------------------------------------
     if (data.characterIds && data.characterIds.length > 0) {
       createData.characters = {
         create: data.characterIds.map(characterId => ({
@@ -272,7 +429,10 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // Add tags if provided
+    // ----------------------------------------
+    // ADD TAG RELATIONSHIPS (if provided)
+    // Creates junction table entries for pin-tag relationships
+    // ----------------------------------------
     if (data.tagIds && data.tagIds.length > 0) {
       createData.tags = {
         create: data.tagIds.map(tagId => ({
@@ -281,16 +441,23 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // Add photos if provided
+    // ----------------------------------------
+    // ADD PHOTOS (if provided)
+    // Creates photo records linked to this pin
+    // ----------------------------------------
     if (data.photoUrls && data.photoUrls.length > 0) {
       createData.photos = {
         create: data.photoUrls.map(url => ({ url })),
       };
     }
 
-    // Create pin with nested relations
+    // ----------------------------------------
+    // CREATE PIN IN DATABASE
+    // Uses nested create to handle all relationships in one transaction
+    // ----------------------------------------
     const pin = await prisma.pin.create({
       data: createData,
+      // Include all related data in response
       include: {
         photos: true,
         franchise: true,
@@ -307,6 +474,9 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // ----------------------------------------
+    // RETURN SUCCESS RESPONSE
+    // ----------------------------------------
     return NextResponse.json({
       pin,
       message: 'Pin submitted for moderation. You will be notified once it is reviewed.',

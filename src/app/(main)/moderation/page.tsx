@@ -1,4 +1,28 @@
-'use client';
+/**
+ * PIN MODERATION PAGE
+ * ===================
+ * This page allows Moderators and Admins to review pin submissions
+ * from the community. It provides a queue-based workflow for approving
+ * or rejecting pins before they become visible to regular users.
+ *
+ * ACCESS CONTROL:
+ * - Only MODERATOR and ADMIN roles can access this page
+ * - Regular users are redirected to dashboard with an error toast
+ *
+ * FEATURES:
+ * - Tab-based navigation: Pending, Approved, Rejected
+ * - View detailed pin information including photos, metadata, and relationships
+ * - Approve or reject pending pins with optional notes
+ * - Secondary review for rejected pins (restore or permanently delete)
+ *
+ * WORKFLOW:
+ * 1. New pins start with status='PENDING'
+ * 2. Moderator reviews and approves/rejects
+ * 3. Approved pins become visible to all users
+ * 4. Rejected pins can be restored or permanently deleted
+ */
+
+'use client'; // Required for React hooks and interactivity
 
 import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
@@ -12,6 +36,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
 import { CheckCircle, XCircle, Clock, User, Calendar } from 'lucide-react';
 
+// ============================================
+// TYPE DEFINITIONS
+// ============================================
+
+/**
+ * Pin interface for moderation view
+ * Contains all fields needed to review and display pin information
+ */
 interface Pin {
   id: string;
   title: string;
@@ -33,28 +65,56 @@ interface Pin {
   characters: { character: { id: string; name: string } }[];
   sets: { set: { id: string; name: string } }[];
   tags: { tag: { id: string; name: string } }[];
-  createdBy: { id: string; name: string; email: string };
-  moderatedBy?: { id: string; name: string };
+  createdBy: { id: string; name: string; email: string };  // Who submitted this pin
+  moderatedBy?: { id: string; name: string };              // Who moderated this pin
 }
 
+// ============================================
+// MODERATION PAGE COMPONENT
+// ============================================
+
 export default function ModerationPage() {
+  // ============================================
+  // HOOKS & STATE
+  // ============================================
+
   const { data: session, status } = useSession();
   const router = useRouter();
+
+  /**
+   * STATE VARIABLES
+   * - pins: Array of pins for current tab
+   * - loading: API loading state
+   * - activeTab: Current selected tab (pending/approved/rejected)
+   * - moderationNotes: Object mapping pinId to notes input
+   * - deletingPinId: Tracks which pin is being deleted (for loading state)
+   */
   const [pins, setPins] = useState<Pin[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
   const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
 
-  // Check authorization
+  // ============================================
+  // AUTHORIZATION CHECK
+  // ============================================
+
+  /**
+   * EFFECT: Check user authorization
+   * Only MODERATOR and ADMIN roles can access this page.
+   * Redirects unauthorized users to appropriate pages.
+   */
   useEffect(() => {
+    // Wait for session to load
     if (status === 'loading') return;
 
+    // Redirect to sign-in if not authenticated
     if (!session?.user) {
       router.push('/auth/signin');
       return;
     }
 
+    // Redirect to dashboard if not a moderator/admin
     if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') {
       toast.error('You do not have permission to access this page');
       router.push('/dashboard');
@@ -62,15 +122,27 @@ export default function ModerationPage() {
     }
   }, [session, status, router]);
 
-  // Fetch pins
+  // ============================================
+  // DATA FETCHING
+  // ============================================
+
+  /**
+   * EFFECT: Fetch pins when tab changes
+   * Loads pins based on the currently selected status tab.
+   */
   useEffect(() => {
     if (status === 'loading') return;
     if (!session?.user) return;
     if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') return;
 
+    // Fetch pins for the active tab (convert to uppercase for API)
     fetchPins(activeTab.toUpperCase());
   }, [activeTab, session, status]);
 
+  /**
+   * Fetches pins from the moderation API endpoint.
+   * @param pinStatus - The status to filter by (PENDING, APPROVED, REJECTED)
+   */
   const fetchPins = async (pinStatus: string) => {
     setLoading(true);
     try {
@@ -87,6 +159,17 @@ export default function ModerationPage() {
     }
   };
 
+  // ============================================
+  // MODERATION ACTIONS
+  // ============================================
+
+  /**
+   * Handles the approval or rejection of a pin.
+   * Updates the pin status and removes it from the current list.
+   *
+   * @param pinId - The ID of the pin to moderate
+   * @param action - 'APPROVE' or 'REJECT'
+   */
   const handleModerate = async (pinId: string, action: 'APPROVE' | 'REJECT') => {
     try {
       const res = await fetch('/api/pins/moderate', {
@@ -95,7 +178,7 @@ export default function ModerationPage() {
         body: JSON.stringify({
           pinId,
           action,
-          notes: moderationNotes[pinId] || undefined,
+          notes: moderationNotes[pinId] || undefined, // Include notes if provided
         }),
       });
 
@@ -107,10 +190,10 @@ export default function ModerationPage() {
       const data = await res.json();
       toast.success(data.message);
 
-      // Remove pin from current list
+      // Remove moderated pin from current list (it moves to different tab)
       setPins((prev) => prev.filter((p) => p.id !== pinId));
 
-      // Clear notes
+      // Clear notes for this pin
       setModerationNotes((prev) => {
         const newNotes = { ...prev };
         delete newNotes[pinId];
@@ -122,7 +205,14 @@ export default function ModerationPage() {
     }
   };
 
+  /**
+   * Permanently deletes a rejected pin from the database.
+   * Requires confirmation before proceeding.
+   *
+   * @param pinId - The ID of the pin to delete
+   */
   const handlePermanentDelete = async (pinId: string) => {
+    // Confirmation dialog to prevent accidental deletion
     if (!confirm('Are you sure you want to permanently delete this pin? This action cannot be undone.')) {
       return;
     }
@@ -148,6 +238,12 @@ export default function ModerationPage() {
     }
   };
 
+  /**
+   * Restores a rejected pin back to approved status.
+   * Allows recovery of pins that were mistakenly rejected.
+   *
+   * @param pinId - The ID of the pin to restore
+   */
   const handleRestorePin = async (pinId: string) => {
     try {
       const res = await fetch('/api/pins/moderate', {
@@ -173,6 +269,10 @@ export default function ModerationPage() {
     }
   };
 
+  // ============================================
+  // LOADING STATE
+  // ============================================
+
   if (status === 'loading' || loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -184,12 +284,25 @@ export default function ModerationPage() {
     );
   }
 
+  // ============================================
+  // AUTHORIZATION GUARD
+  // ============================================
+
+  // Return null while redirect is happening for unauthorized users
   if (!session?.user || (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN')) {
     return null;
   }
 
+  // ============================================
+  // MAIN RENDER
+  // ============================================
+
   return (
     <div className="space-y-6">
+
+      {/* ==========================================
+          PAGE HEADER
+          ========================================== */}
       <div>
         <h1 className="text-2xl md:text-3xl font-bold text-foreground">Pin Moderation</h1>
         <p className="text-muted-foreground mt-2 text-sm md:text-base">
@@ -197,23 +310,35 @@ export default function ModerationPage() {
         </p>
       </div>
 
+      {/* ==========================================
+          TABS: Pending / Approved / Rejected
+          Allows moderators to switch between different queues
+          ========================================== */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)}>
         <TabsList>
+          {/* PENDING TAB - Pins awaiting review */}
           <TabsTrigger value="pending" className="flex items-center gap-2">
             <Clock className="h-4 w-4" />
             Pending
           </TabsTrigger>
+          {/* APPROVED TAB - Pins that have been approved */}
           <TabsTrigger value="approved" className="flex items-center gap-2">
             <CheckCircle className="h-4 w-4" />
             Approved
           </TabsTrigger>
+          {/* REJECTED TAB - Pins that have been rejected */}
           <TabsTrigger value="rejected" className="flex items-center gap-2">
             <XCircle className="h-4 w-4" />
             Rejected
           </TabsTrigger>
         </TabsList>
 
+        {/* ==========================================
+            TAB CONTENT - Pin Cards
+            ========================================== */}
         <TabsContent value={activeTab} className="space-y-4 mt-6">
+
+          {/* EMPTY STATE - No pins in this queue */}
           {pins.length === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
@@ -223,12 +348,20 @@ export default function ModerationPage() {
               </CardContent>
             </Card>
           ) : (
+
+            /* PIN CARDS - Loop through pins and display cards */
             pins.map((pin) => (
               <Card key={pin.id} className="overflow-hidden">
+
+                {/* ==========================================
+                    PIN CARD HEADER
+                    Title, badges, and status indicator
+                    ========================================== */}
                 <CardHeader>
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
                       <CardTitle className="text-xl">{pin.title}</CardTitle>
+                      {/* Metadata badges */}
                       <CardDescription className="mt-2 flex flex-wrap gap-2">
                         {pin.manufacturer && (
                           <Badge variant="outline">{pin.manufacturer}</Badge>
@@ -244,6 +377,7 @@ export default function ModerationPage() {
                         )}
                       </CardDescription>
                     </div>
+                    {/* Status badge - color coded by status */}
                     <Badge
                       variant={
                         pin.status === 'APPROVED'
@@ -257,8 +391,13 @@ export default function ModerationPage() {
                     </Badge>
                   </div>
                 </CardHeader>
+
+                {/* ==========================================
+                    PIN CARD CONTENT
+                    ========================================== */}
                 <CardContent className="space-y-4">
-                  {/* Photos */}
+
+                  {/* PHOTOS - Horizontal scrollable gallery */}
                   {pin.photos && pin.photos.length > 0 && (
                     <div className="flex gap-2 overflow-x-auto pb-2">
                       {pin.photos.map((photo, idx) => (
@@ -272,7 +411,7 @@ export default function ModerationPage() {
                     </div>
                   )}
 
-                  {/* Description */}
+                  {/* DESCRIPTION */}
                   {pin.description && (
                     <div>
                       <h4 className="font-semibold text-sm mb-1">Description</h4>
@@ -280,7 +419,7 @@ export default function ModerationPage() {
                     </div>
                   )}
 
-                  {/* Details Grid */}
+                  {/* DETAILS GRID - Technical specifications */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     {pin.upcSku && (
                       <div>
@@ -314,9 +453,10 @@ export default function ModerationPage() {
                     )}
                   </div>
 
-                  {/* Characters, Sets, Tags */}
+                  {/* RELATIONSHIPS - Characters, Sets, Tags */}
                   {(pin.characters.length > 0 || pin.sets.length > 0 || pin.tags.length > 0) && (
                     <div className="space-y-2">
+                      {/* Characters associated with this pin */}
                       {pin.characters.length > 0 && (
                         <div>
                           <p className="font-semibold text-sm mb-1">Characters</p>
@@ -329,6 +469,7 @@ export default function ModerationPage() {
                           </div>
                         </div>
                       )}
+                      {/* Sets this pin belongs to */}
                       {pin.sets.length > 0 && (
                         <div>
                           <p className="font-semibold text-sm mb-1">Sets</p>
@@ -341,6 +482,7 @@ export default function ModerationPage() {
                           </div>
                         </div>
                       )}
+                      {/* Tags applied to this pin */}
                       {pin.tags.length > 0 && (
                         <div>
                           <p className="font-semibold text-sm mb-1">Tags</p>
@@ -356,18 +498,21 @@ export default function ModerationPage() {
                     </div>
                   )}
 
-                  {/* Metadata */}
+                  {/* METADATA - Submission info */}
                   <div className="border-t pt-4 flex flex-wrap gap-4 text-sm text-muted-foreground">
+                    {/* Who submitted the pin */}
                     <div className="flex items-center gap-2">
                       <User className="h-4 w-4" />
                       <span>Submitted by: {pin.createdBy.name}</span>
                     </div>
+                    {/* When was it submitted */}
                     <div className="flex items-center gap-2">
                       <Calendar className="h-4 w-4" />
                       <span>
                         {new Date(pin.createdAt).toLocaleDateString()}
                       </span>
                     </div>
+                    {/* Who moderated it (if applicable) */}
                     {pin.moderatedBy && (
                       <div className="flex items-center gap-2">
                         <CheckCircle className="h-4 w-4" />
@@ -376,7 +521,7 @@ export default function ModerationPage() {
                     )}
                   </div>
 
-                  {/* Moderation Notes (if rejected/approved) */}
+                  {/* MODERATION NOTES - Display existing notes */}
                   {pin.moderationNotes && (
                     <div className="bg-muted p-3 rounded-md">
                       <p className="font-semibold text-sm mb-1">Moderation Notes</p>
@@ -384,9 +529,13 @@ export default function ModerationPage() {
                     </div>
                   )}
 
-                  {/* Moderation Actions (only for pending) */}
+                  {/* ==========================================
+                      MODERATION ACTIONS - For PENDING pins
+                      Allows approve/reject with optional notes
+                      ========================================== */}
                   {pin.status === 'PENDING' && (
                     <div className="space-y-3 border-t pt-4">
+                      {/* Notes input */}
                       <div>
                         <Label htmlFor={`notes-${pin.id}`}>Moderation Notes (Optional)</Label>
                         <Textarea
@@ -402,6 +551,7 @@ export default function ModerationPage() {
                           className="mt-1"
                         />
                       </div>
+                      {/* Action buttons */}
                       <div className="flex flex-col sm:flex-row gap-2">
                         <Button
                           onClick={() => handleModerate(pin.id, 'APPROVE')}
@@ -423,7 +573,10 @@ export default function ModerationPage() {
                     </div>
                   )}
 
-                  {/* Secondary Review Actions (only for rejected) */}
+                  {/* ==========================================
+                      SECONDARY REVIEW ACTIONS - For REJECTED pins
+                      Allows restore or permanent deletion
+                      ========================================== */}
                   {pin.status === 'REJECTED' && (
                     <div className="space-y-3 border-t pt-4 bg-red-50 dark:bg-red-950/20 p-4 rounded-md">
                       <p className="text-sm font-semibold text-red-800 dark:text-red-200">
@@ -433,6 +586,7 @@ export default function ModerationPage() {
                         This pin has been rejected. You can restore it or permanently delete it from the database.
                       </p>
                       <div className="flex flex-col sm:flex-row gap-2">
+                        {/* Restore button - Moves pin back to approved */}
                         <Button
                           onClick={() => handleRestorePin(pin.id)}
                           className="flex-1 font-bold"
@@ -441,6 +595,7 @@ export default function ModerationPage() {
                           <CheckCircle className="h-4 w-4 mr-2" />
                           Restore & Approve
                         </Button>
+                        {/* Delete button - Permanently removes pin */}
                         <Button
                           onClick={() => handlePermanentDelete(pin.id)}
                           className="flex-1 font-bold text-white"
