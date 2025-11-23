@@ -64,9 +64,8 @@ export async function GET(req: NextRequest) {
               id: true,
               url: true,
               alt: true,
-              order: true,
             },
-            orderBy: { order: 'asc' },
+            orderBy: { createdAt: 'asc' },
           },
           franchise: {
             select: {
