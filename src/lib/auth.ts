@@ -21,8 +21,11 @@ export const authConfig: NextAuthConfig = {
 
         const { email, password } = validated.data;
 
+        // Normalize email to lowercase for case-insensitive matching
+        const normalizedEmail = email.toLowerCase().trim();
+
         const user = await prisma.user.findUnique({
-          where: { email },
+          where: { email: normalizedEmail },
         });
 
         if (!user) {
