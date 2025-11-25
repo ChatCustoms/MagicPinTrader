@@ -19,6 +19,7 @@ import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import Image from 'next/image';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -193,6 +194,18 @@ export default function LandingPage() {
       <div className="border-b border-border bg-primary">
         <div className="container mx-auto px-4 py-12 md:py-20">
           <div className="max-w-4xl mx-auto text-center">
+            {/* Logo */}
+            <div className="flex justify-center mb-6">
+              <Image
+                src="/Logo.png"
+                alt="MagicPinTrader Logo"
+                width={300}
+                height={300}
+                priority
+                className="w-48 h-48 md:w-64 md:h-64 object-contain"
+              />
+            </div>
+
             <h1 className="font-heading text-4xl md:text-6xl font-bold text-primary-foreground mb-4">
               MagicPinTrader
             </h1>
