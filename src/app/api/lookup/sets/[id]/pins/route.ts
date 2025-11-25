@@ -1,0 +1,184 @@
+/**
+ * SET PINS MANAGEMENT API
+ * =======================
+ * Endpoints for managing pins within a set
+ *
+ * GET /api/lookup/sets/[id]/pins - Get all pins in a set
+ * POST /api/lookup/sets/[id]/pins - Add pins to a set
+ * DELETE /api/lookup/sets/[id]/pins - Remove pins from a set
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { z } from 'zod';
+
+const managePinsSchema = z.object({
+  pinIds: z.array(z.string()).min(1, 'At least one pin ID is required'),
+});
+
+// GET /api/lookup/sets/[id]/pins - Get all pins in a set
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id } = await params;
+
+    const set = await prisma.set.findUnique({
+      where: { id },
+      include: {
+        pins: {
+          include: {
+            pin: {
+              include: {
+                photos: {
+                  take: 1,
+                  orderBy: { createdAt: 'asc' },
+                },
+                franchise: true,
+                characters: {
+                  include: {
+                    character: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!set) {
+      return NextResponse.json({ error: 'Set not found' }, { status: 404 });
+    }
+
+    // Flatten the structure to return just the pins
+    const pins = set.pins.map((pinOnSet) => pinOnSet.pin);
+
+    return NextResponse.json(pins);
+  } catch (error) {
+    console.error('[SET PINS] Error fetching pins:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/lookup/sets/[id]/pins - Add pins to a set
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id } = await params;
+    const body = await req.json();
+    const validated = managePinsSchema.safeParse(body);
+
+    if (!validated.success) {
+      return NextResponse.json(
+        { error: 'Validation failed', details: validated.error.issues },
+        { status: 400 }
+      );
+    }
+
+    const { pinIds } = validated.data;
+
+    // Verify set exists
+    const set = await prisma.set.findUnique({
+      where: { id },
+    });
+
+    if (!set) {
+      return NextResponse.json({ error: 'Set not found' }, { status: 404 });
+    }
+
+    // Verify all pins exist
+    const pins = await prisma.pin.findMany({
+      where: {
+        id: { in: pinIds },
+      },
+    });
+
+    if (pins.length !== pinIds.length) {
+      return NextResponse.json(
+        { error: 'One or more pins not found' },
+        { status: 404 }
+      );
+    }
+
+    // Add pins to set (using createMany with skipDuplicates to avoid errors if already exists)
+    await prisma.pinOnSet.createMany({
+      data: pinIds.map((pinId) => ({
+        pinId,
+        setId: id,
+      })),
+      skipDuplicates: true,
+    });
+
+    return NextResponse.json({
+      message: `Successfully added ${pinIds.length} pin(s) to set`,
+    });
+  } catch (error) {
+    console.error('[SET PINS] Error adding pins:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE /api/lookup/sets/[id]/pins - Remove pins from a set
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id } = await params;
+    const body = await req.json();
+    const validated = managePinsSchema.safeParse(body);
+
+    if (!validated.success) {
+      return NextResponse.json(
+        { error: 'Validation failed', details: validated.error.issues },
+        { status: 400 }
+      );
+    }
+
+    const { pinIds } = validated.data;
+
+    // Remove pins from set
+    await prisma.pinOnSet.deleteMany({
+      where: {
+        setId: id,
+        pinId: { in: pinIds },
+      },
+    });
+
+    return NextResponse.json({
+      message: `Successfully removed ${pinIds.length} pin(s) from set`,
+    });
+  } catch (error) {
+    console.error('[SET PINS] Error removing pins:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
+}

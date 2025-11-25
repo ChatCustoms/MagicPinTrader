@@ -229,7 +229,7 @@ export default function SetsPage() {
       ) : filteredSets && filteredSets.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredSets.map((set) => (
-            <Link href={`/pins?setId=${set.id}`} key={set.id}>
+            <Link href={`/sets/${set.id}`} key={set.id}>
               <Card className="border-border bg-card hover:border-magic-gold hover:shadow-lg transition-all cursor-pointer group">
                 <CardHeader>
                   <div className="flex items-start justify-between">
