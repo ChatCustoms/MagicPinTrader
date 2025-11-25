@@ -84,7 +84,10 @@ export default function TradePage() {
             List pins for trade and browse available trades
           </p>
         </div>
-        <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
+        <Button
+          className="bg-secondary text-secondary-foreground hover:bg-accent"
+          onClick={() => toast.info('Feature coming soon! Stay tuned.')}
+        >
           <Plus className="mr-2 h-4 w-4" />
           List Pin for Trade
         </Button>
@@ -203,6 +206,7 @@ export default function TradePage() {
                         <Button
                           variant="outline"
                           className="border-primary text-primary hover:bg-primary hover:text-primary-foreground"
+                          onClick={() => toast.info('Feature coming soon! Stay tuned.')}
                         >
                           Make Offer
                         </Button>
@@ -229,7 +233,10 @@ export default function TradePage() {
                     ? 'Get started by listing a pin for trade'
                     : `No ${selectedTab} trades at the moment`}
                 </p>
-                <Button className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent">
+                <Button
+                  className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
+                  onClick={() => toast.info('Feature coming soon! Stay tuned.')}
+                >
                   <Plus className="mr-2 h-4 w-4" />
                   List Pin for Trade
                 </Button>
