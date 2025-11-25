@@ -49,10 +49,12 @@ export default function SetDetailPage() {
   const { data: set, isLoading: setLoading } = useQuery<PinSet>({
     queryKey: ['set', setId],
     queryFn: async () => {
-      const res = await fetch(`/api/lookup/sets?search=${setId}`);
+      const res = await fetch(`/api/lookup/sets`);
       if (!res.ok) throw new Error('Failed to fetch set');
       const sets = await res.json();
-      return sets.find((s: PinSet) => s.id === setId);
+      const foundSet = sets.find((s: PinSet) => s.id === setId);
+      if (!foundSet) throw new Error('Set not found');
+      return foundSet;
     },
   });
 

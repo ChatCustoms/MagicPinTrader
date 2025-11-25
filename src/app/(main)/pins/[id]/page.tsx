@@ -6,7 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -22,6 +23,10 @@ export default function PinDetailPage({ params }: PinDetailProps) {
   const [pin, setPin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [isAddToSetDialogOpen, setIsAddToSetDialogOpen] = useState(false);
+  const [availableSets, setAvailableSets] = useState<any[]>([]);
+  const [selectedSets, setSelectedSets] = useState<Set<string>>(new Set());
+  const [addingToSets, setAddingToSets] = useState(false);
 
   useEffect(() => {
     const fetchPin = async () => {
@@ -75,6 +80,69 @@ export default function PinDetailPage({ params }: PinDetailProps) {
     }
   };
 
+  const fetchAvailableSets = async () => {
+    try {
+      const res = await fetch('/api/lookup/sets');
+      if (!res.ok) throw new Error('Failed to fetch sets');
+      const sets = await res.json();
+      setAvailableSets(sets);
+    } catch (error) {
+      toast.error('Failed to load sets');
+    }
+  };
+
+  const handleAddToSets = async () => {
+    if (selectedSets.size === 0) {
+      toast.error('Please select at least one set');
+      return;
+    }
+
+    setAddingToSets(true);
+    try {
+      // Add pin to each selected set
+      const promises = Array.from(selectedSets).map((setId) =>
+        fetch(`/api/lookup/sets/${setId}/pins`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pinIds: [id] }),
+        })
+      );
+
+      await Promise.all(promises);
+
+      toast.success(`Pin added to ${selectedSets.size} set(s) successfully`);
+      setIsAddToSetDialogOpen(false);
+      setSelectedSets(new Set());
+
+      // Refresh pin data to show updated sets
+      const res = await fetch(`/api/pins/${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        const transformedData = {
+          ...data,
+          sets: data.sets?.map((s: any) => s.set) || [],
+          characters: data.characters?.map((c: any) => c.character) || [],
+          tags: data.tags?.map((t: any) => t.tag) || [],
+        };
+        setPin(transformedData);
+      }
+    } catch (error) {
+      toast.error('Failed to add pin to sets');
+    } finally {
+      setAddingToSets(false);
+    }
+  };
+
+  const toggleSetSelection = (setId: string) => {
+    const newSelection = new Set(selectedSets);
+    if (newSelection.has(setId)) {
+      newSelection.delete(setId);
+    } else {
+      newSelection.add(setId);
+    }
+    setSelectedSets(newSelection);
+  };
+
   if (loading) {
     return (
       <div className="max-w-5xl mx-auto space-y-6">
@@ -106,6 +174,114 @@ export default function PinDetailPage({ params }: PinDetailProps) {
           </Link>
         </Button>
         <div className="flex gap-2">
+          <Dialog open={isAddToSetDialogOpen} onOpenChange={(open) => {
+            setIsAddToSetDialogOpen(open);
+            if (open) fetchAvailableSets();
+          }}>
+            <DialogTrigger asChild>
+              <Button variant="outline" className="border-magic-gold text-magic-gold hover:bg-magic-gold hover:text-primary">
+                <Layers className="mr-2 h-4 w-4" />
+                Add to Set
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+              <DialogHeader>
+                <DialogTitle>Add Pin to Sets</DialogTitle>
+                <DialogDescription>
+                  Select one or more sets to add this pin to. Pins can belong to multiple sets.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="flex-1 overflow-y-auto">
+                <div className="space-y-3 py-4">
+                  {selectedSets.size > 0 && (
+                    <div className="text-sm text-muted-foreground mb-2">
+                      {selectedSets.size} set(s) selected
+                    </div>
+                  )}
+
+                  {availableSets.length === 0 ? (
+                    <div className="text-center py-8 text-muted-foreground">
+                      <Layers className="mx-auto h-12 w-12 mb-2 opacity-50" />
+                      <p>No sets available. Create a set first.</p>
+                    </div>
+                  ) : (
+                    availableSets
+                      .filter((set) => !pin?.sets?.some((ps: any) => ps.id === set.id))
+                      .map((set) => (
+                        <div
+                          key={set.id}
+                          className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-all ${
+                            selectedSets.has(set.id)
+                              ? 'border-magic-gold bg-magic-gold/10'
+                              : 'border-border hover:border-magic-gold/50'
+                          }`}
+                          onClick={() => toggleSetSelection(set.id)}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedSets.has(set.id)}
+                            onChange={() => {}}
+                            className="h-4 w-4"
+                          />
+                          <div className="flex-1">
+                            <div className="font-medium text-card-foreground">
+                              {set.name}
+                            </div>
+                            {set.year && (
+                              <div className="text-xs text-muted-foreground">
+                                {set.year}
+                              </div>
+                            )}
+                          </div>
+                          {set._count?.pins !== undefined && (
+                            <Badge variant="secondary">
+                              {set._count.pins} pins
+                            </Badge>
+                          )}
+                        </div>
+                      ))
+                  )}
+
+                  {pin?.sets?.length > 0 && availableSets.length > pin.sets.length && (
+                    <div className="pt-4 border-t">
+                      <p className="text-sm text-muted-foreground mb-2">Already in these sets:</p>
+                      <div className="flex flex-wrap gap-2">
+                        {pin.sets.map((set: any) => (
+                          <Badge key={set.id} variant="outline" className="border-magic-gold/30 text-magic-gold">
+                            {set.name}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setIsAddToSetDialogOpen(false);
+                    setSelectedSets(new Set());
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleAddToSets}
+                  disabled={selectedSets.size === 0 || addingToSets}
+                >
+                  {addingToSets
+                    ? 'Adding...'
+                    : `Add to ${selectedSets.size} Set${selectedSets.size !== 1 ? 's' : ''}`}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
           <Button variant="outline" asChild className="border-primary text-primary hover:bg-primary hover:text-primary-foreground">
             <Link href={`/pins/${id}/edit`}>
               <Edit className="mr-2 h-4 w-4" />
