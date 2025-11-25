@@ -1,14 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Layers, Search, Plus, Calendar } from 'lucide-react';
 import Link from 'next/link';
+import { toast } from 'sonner';
 
 interface Set {
   id: string;
@@ -22,6 +26,14 @@ interface Set {
 
 export default function SetsPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [formData, setFormData] = useState({
+    name: '',
+    year: '',
+    notes: '',
+  });
+
+  const queryClient = useQueryClient();
 
   const { data: sets, isLoading } = useQuery<Set[]>({
     queryKey: ['sets'],
@@ -31,6 +43,36 @@ export default function SetsPage() {
       return res.json();
     },
   });
+
+  const createSetMutation = useMutation({
+    mutationFn: async (data: { name: string; year: number | null; notes: string | null }) => {
+      const res = await fetch('/api/lookup/sets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error('Failed to create set');
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sets'] });
+      setIsDialogOpen(false);
+      setFormData({ name: '', year: '', notes: '' });
+      toast.success('Set created successfully');
+    },
+    onError: () => {
+      toast.error('Failed to create set');
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    createSetMutation.mutate({
+      name: formData.name,
+      year: formData.year ? parseInt(formData.year) : null,
+      notes: formData.notes || null,
+    });
+  };
 
   const filteredSets = sets?.filter((set) =>
     set.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -46,10 +88,73 @@ export default function SetsPage() {
             Browse and manage your pin set collections
           </p>
         </div>
-        <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
-          <Plus className="mr-2 h-4 w-4" />
-          Create Set
-        </Button>
+        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+          <DialogTrigger asChild>
+            <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
+              <Plus className="mr-2 h-4 w-4" />
+              Create Set
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Create New Set</DialogTitle>
+              <DialogDescription>
+                Add a new pin set to your collection
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleSubmit}>
+              <div className="space-y-4 py-4">
+                <div className="space-y-2">
+                  <Label htmlFor="name">Set Name *</Label>
+                  <Input
+                    id="name"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="e.g., Disney Princesses Collection"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="year">Year (Optional)</Label>
+                  <Input
+                    id="year"
+                    type="number"
+                    value={formData.year}
+                    onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+                    placeholder="e.g., 2023"
+                    min="1900"
+                    max={new Date().getFullYear() + 1}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="notes">Notes (Optional)</Label>
+                  <Textarea
+                    id="notes"
+                    value={formData.notes}
+                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                    placeholder="Add any additional information about this set"
+                    rows={3}
+                  />
+                </div>
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsDialogOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!formData.name || createSetMutation.isPending}
+                >
+                  {createSetMutation.isPending ? 'Creating...' : 'Create Set'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
 
       {/* Search */}
@@ -166,7 +271,10 @@ export default function SetsPage() {
                 : 'Get started by creating your first set'}
             </p>
             {!searchQuery && (
-              <Button className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent">
+              <Button
+                className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
+                onClick={() => setIsDialogOpen(true)}
+              >
                 <Plus className="mr-2 h-4 w-4" />
                 Create Your First Set
               </Button>
