@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pin matcher test</title>
+<style>
+  :root{
+    --bg:#f4f5f7; --fg:#1b2430; --muted:#5b6978; --card:#ffffff; --line:#d8dde4;
+    --accent:#0e6f7e; --accent-fg:#ffffff; --ok:#1a7f4b; --warn:#a8470a;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#11161c; --fg:#e8edf2; --muted:#98a6b4; --card:#1a2129; --line:#2b3642;
+           --accent:#52c6d6; --accent-fg:#0b1217; --ok:#52c98d; --warn:#f2a566; }
+  }
+  *{ box-sizing:border-box; }
+  html{ -webkit-text-size-adjust:100%; }
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);
+  }
+  main{ max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  h1{ font-size:1.6rem; line-height:1.2; margin:0 0 6px; letter-spacing:-0.01em; }
+  h2{ font-size:1.05rem; margin:0 0 8px; }
+  p{ margin:0 0 10px; }
+  .lede{ color:var(--muted); }
+  section{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:14px; }
+  .status{ color:var(--muted); font-size:.92rem; margin:8px 0 0; }
+  .note{ border-left:4px solid var(--warn); padding:8px 12px; background:var(--card); margin-top:14px; border-radius:4px; }
+  button, .filebtn{
+    display:inline-block; font:inherit; font-weight:600; cursor:pointer; text-align:center;
+    background:var(--accent); color:var(--accent-fg); border:0; border-radius:8px;
+    padding:11px 16px; min-height:44px; margin:0 8px 8px 0;
+  }
+  button:disabled, .filebtn.disabled{ opacity:.45; cursor:not-allowed; }
+  button.quiet{ background:transparent; color:var(--fg); border:1px solid var(--line); }
+  :focus-visible{ outline:3px solid var(--accent); outline-offset:2px; }
+  input[type=file]{ position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+  progress{ width:100%; height:10px; margin-top:8px; }
+  ul{ list-style:none; margin:10px 0 0; padding:0; }
+  li{ display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  li:first-child{ border-top:0; }
+  li img{ width:52px; height:52px; object-fit:cover; border-radius:6px; flex:none; background:var(--line); }
+  .grow{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .score{ font-variant-numeric:tabular-nums; font-weight:700; }
+  .best .score{ color:var(--ok); }
+  textarea{ width:100%; min-height:150px; font:13px/1.4 ui-monospace,Menlo,monospace;
+            background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  ol{ padding-left:20px; margin:0; } ol li{ display:list-item; border:0; padding:2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pin matcher test</h1>
+  <p class="lede">Checks whether this phone can fingerprint pin photos quickly, and whether it can tell your pins apart. Photos stay on this device and nothing is uploaded.</p>
+
+  <div id="crash" class="note" hidden></div>
+
+  <section>
+    <h2>1. Load the matcher</h2>
+    <button id="load">Load model</button>
+    <progress id="bar" max="100" value="0" hidden></progress>
+    <p id="loadStatus" class="status">Not loaded. The first load is a large download, so use Wi‑Fi. Reload the page and load again to see the cached time.</p>
+  </section>
+
+  <section>
+    <h2>2. Add pins from your collection</h2>
+    <p>Pick 4 or more photos. Include two different photos of the same pin (different angle or lighting).</p>
+    <label class="filebtn disabled" id="refLabel">Choose photos
+      <input id="refInput" type="file" accept="image/*" multiple disabled>
+    </label>
+    <ul id="refList"></ul>
+    <p id="refStatus" class="status"></p>
+  </section>
+
+  <section>
+    <h2>3. Test a photo</h2>
+    <p>Photograph a pin you added, then one you didn’t add. The first should rank at the top, and the second should score clearly lower.</p>
+    <label class="filebtn disabled" id="camLabel">Take photo
+      <input id="camInput" type="file" accept="image/*" capture="environment" disabled>
+    </label>
+    <label class="filebtn quiet disabled" id="libLabel">Pick from library
+      <input id="libInput" type="file" accept="image/*" disabled>
+    </label>
+    <ul id="results"></ul>
+    <p id="testStatus" class="status"></p>
+  </section>
+
+  <section>
+    <h2>4. Results to send back</h2>
+    <textarea id="summary" readonly placeholder="Your results appear here as you test."></textarea>
+    <button id="copy" class="quiet">Copy results</button>
+  </section>
+</main>
+
+<script type="module">
+import { AutoProcessor, CLIPVisionModelWithProjection, RawImage }
+  from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
+
+const MODEL = 'Xenova/clip-vit-base-patch32';
+const $ = id => document.getElementById(id);
+let processor, model, loadMs = null;
+const refs = [];       // {name, thumb, vec}
+const times = [];      // ms per embedded photo
+const tests = [];      // summary lines
+
+// --- crash breadcrumb: if the tab dies mid-run, the next load says where ---
+const mark = s => { try { localStorage.setItem('mpt_step', s); } catch (e) {} };
+try {
+  const last = localStorage.getItem('mpt_step');
+  if (last && last !== 'idle') {
+    $('crash').hidden = false;
+    $('crash').textContent = 'The last run stopped during: ' + last + '. If the page closed or reloaded by itself, the phone probably ran out of memory. Tell me this.';
+  }
+} catch (e) {}
+mark('idle');
+
+function enable(on){
+  for (const id of ['refInput','camInput','libInput']) $(id).disabled = !on;
+  for (const id of ['refLabel','camLabel','libLabel']) $(id).classList.toggle('disabled', !on);
+}
+
+// --- shrink to 512 px JPEG: same step the real upload pipeline will use ---
+async function shrink(file, max = 512){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s);
+    c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    return { blob, thumb: URL.createObjectURL(blob) };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function embed(file){
+  const t0 = performance.now();
+  mark('resizing photo');
+  const { blob, thumb } = await shrink(file);
+  mark('preparing image');
+  const image = await RawImage.fromBlob(blob);
+  const inputs = await processor(image);
+  mark('running model');
+  const out = await model(inputs);
+  const v = Float32Array.from(out.image_embeds.data);
+  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= n;
+  const ms = Math.round(performance.now() - t0);
+  times.push(ms);
+  mark('idle');
+  return { vec: v, thumb, ms };
+}
+
+const cosine = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+function row(parent, thumb, name, scoreText, best){
+  const li = document.createElement('li');
+  if (best) li.className = 'best';
+  const img = document.createElement('img'); img.src = thumb; img.alt = '';
+  const nm = document.createElement('span'); nm.className = 'grow'; nm.textContent = name;
+  li.append(img, nm);
+  if (scoreText){ const sc = document.createElement('span'); sc.className = 'score'; sc.textContent = scoreText; li.append(sc); }
+  parent.append(li);
+}
+
+function updateSummary(){
+  const avg = times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : 'n/a';
+  $('summary').value = [
+    'Device: ' + navigator.userAgent,
+    'WebGPU available: ' + !!navigator.gpu,
+    'Device memory (GB, if reported): ' + (navigator.deviceMemory ?? 'not reported'),
+    'Model load: ' + (loadMs ?? 'n/a') + ' ms',
+    'Photos processed: ' + times.length + ', average ' + avg + ' ms each (first: ' + (times[0] ?? 'n/a') + ' ms)',
+    'Reference pins: ' + refs.length,
+    ...tests
+  ].join('\n');
+}
+
+// --- 1. load ---
+$('load').addEventListener('click', async () => {
+  $('load').disabled = true;
+  $('bar').hidden = false;
+  $('loadStatus').textContent = 'Loading…';
+  const t0 = performance.now();
+  const files = {};
+  const progress = p => {
+    if (p.status === 'progress' && p.file) {
+      files[p.file] = p;
+      const all = Object.values(files);
+      const loaded = all.reduce((a, f) => a + (f.loaded || 0), 0);
+      const total = all.reduce((a, f) => a + (f.total || 0), 0);
+      if (total) {
+        $('bar').value = Math.round(100 * loaded / total);
+        $('loadStatus').textContent = 'Downloading ' + (loaded / 1048576).toFixed(0) + ' of ' + (total / 1048576).toFixed(0) + ' MB';
+      }
+    }
+  };
+  try {
+    mark('loading model');
+    processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: progress });
+    model = await CLIPVisionModelWithProjection.from_pretrained(MODEL, { dtype: 'q8', progress_callback: progress });
+    loadMs = Math.round(performance.now() - t0);
+    mark('idle');
+    $('bar').value = 100;
+    $('loadStatus').textContent = 'Loaded in ' + (loadMs / 1000).toFixed(1) + ' s. Reload and load again to see the cached time.';
+    enable(true);
+    updateSummary();
+  } catch (err) {
+    mark('idle');
+    $('load').disabled = false;
+    $('loadStatus').textContent = 'Load failed: ' + (err && err.message ? err.message : err);
+  }
+});
+
+// --- 2. reference pins ---
+$('refInput').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  for (const f of files) {
+    $('refStatus').textContent = 'Processing ' + f.name + '…';
+    try {
+      const r = await embed(f);
+      refs.push({ name: f.name, thumb: r.thumb, vec: r.vec });
+      row($('refList'), r.thumb, f.name, r.ms + ' ms');
+    } catch (err) {
+      $('refStatus').textContent = 'Failed on ' + f.name + ': ' + (err && err.message ? err.message : err);
+      updateSummary();
+      return;
+    }
+  }
+  $('refStatus').textContent = refs.length + ' reference pin photo(s) ready.';
+  updateSummary();
+});
+
+// --- 3. test photo ---
+async function runTest(file){
+  if (!refs.length){ $('testStatus').textContent = 'Add reference pins in step 2 first.'; return; }
+  $('testStatus').textContent = 'Matching…';
+  try {
+    const r = await embed(file);
+    const ranked = refs.map(x => ({ x, s: cosine(r.vec, x.vec) })).sort((a, b) => b.s - a.s);
+    const list = $('results'); list.replaceChildren();
+    row(list, r.thumb, 'This photo (' + r.ms + ' ms)', '', false);
+    ranked.slice(0, 3).forEach((m, i) => row(list, m.x.thumb, m.x.name, m.s.toFixed(3), i === 0));
+    tests.push('Test ' + (tests.length + 1) + ': ' + ranked.slice(0, 3).map(m => m.x.name + ' ' + m.s.toFixed(3)).join(' | '));
+    $('testStatus').textContent = 'Higher score means more similar (1.000 is identical).';
+    updateSummary();
+  } catch (err) {
+    $('testStatus').textContent = 'Failed: ' + (err && err.message ? err.message : err);
+  }
+}
+for (const id of ['camInput', 'libInput']) {
+  $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) runTest(f); });
+}
+
+// --- 4. copy ---
+$('copy').addEventListener('click', async () => {
+  updateSummary();
+  try { await navigator.clipboard.writeText($('summary').value); $('copy').textContent = 'Copied'; }
+  catch (e) { $('summary').select(); $('copy').textContent = 'Select and copy manually'; }
+  setTimeout(() => { $('copy').textContent = 'Copy results'; }, 2000);
+});
+updateSummary();
+</script>
+</body>
+</html>
