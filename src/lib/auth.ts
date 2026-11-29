@@ -4,6 +4,14 @@ import { compare } from 'bcryptjs';
 import { prisma } from './prisma';
 import { loginSchema } from './validations';
 
+// The session lives in a cookie, so it can only carry a short image URL.
+// Profile images saved as base64 data URLs (megabytes) would make the
+// sign-in response too large for the browser, so they are left out.
+function cookieSafeImage(image: string | null | undefined): string | null {
+  if (!image || image.length > 2048) return null;
+  return /^https?:\/\//.test(image) ? image : null;
+}
+
 export const authConfig: NextAuthConfig = {
   trustHost: true,
   providers: [
@@ -43,7 +51,7 @@ export const authConfig: NextAuthConfig = {
           name: user.name,
           email: user.email,
           role: user.role,
-          image: user.profileImage,
+          image: cookieSafeImage(user.profileImage),
         };
       },
     }),
@@ -54,11 +62,32 @@ export const authConfig: NextAuthConfig = {
         token.id = user.id;
         token.role = user.role;
         token.picture = user.image;
+        // Our own sign-in time. The built-in `iat` is reset whenever the
+        // token is refreshed, so it can't be used to detect old sessions.
+        token.signedInAt = Math.floor(Date.now() / 1000);
+      } else if (token.id) {
+        // Re-check the account on every session read: this picks up role
+        // changes immediately and rejects sessions that predate a password
+        // reset or belong to a deleted user.
+        const dbUser = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: { role: true, passwordChangedAt: true },
+        });
+        const changedAt = dbUser?.passwordChangedAt
+          ? Math.floor(dbUser.passwordChangedAt.getTime() / 1000)
+          : 0;
+        const signedInAt = (token.signedInAt as number | undefined) ?? 0;
+        if (!dbUser || signedInAt < changedAt) {
+          // Returning null makes NextAuth delete the session cookie, so the
+          // browser and every server-side auth() call see "signed out".
+          return null;
+        }
+        token.role = dbUser.role;
       }
       // Handle session update from profile page
       if (trigger === 'update' && session) {
         token.name = session.user.name;
-        token.picture = session.user.image;
+        token.picture = cookieSafeImage(session.user.image);
       }
       return token;
     },

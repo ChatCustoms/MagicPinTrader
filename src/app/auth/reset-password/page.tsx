@@ -54,7 +54,7 @@ function ResetPasswordForm() {
   // ============================================
 
   const passwordsMatch = password === confirmPassword;
-  const passwordLongEnough = password.length >= 6;
+  const passwordLongEnough = password.length >= 8;
   const canSubmit = passwordsMatch && passwordLongEnough && !isLoading;
 
   // ============================================
@@ -76,7 +76,7 @@ function ResetPasswordForm() {
     }
 
     if (!passwordLongEnough) {
-      setError('Password must be at least 6 characters');
+      setError('Password must be at least 8 characters');
       return;
     }
 
@@ -183,7 +183,7 @@ function ResetPasswordForm() {
           </div>
           <CardTitle className="text-2xl font-bold">Set New Password</CardTitle>
           <CardDescription>
-            Enter your new password below. Make sure it&apos;s at least 6 characters.
+            Enter your new password below. Make sure it&apos;s at least 8 characters.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -212,11 +212,11 @@ function ResetPasswordForm() {
                   required
                   disabled={isLoading}
                   className="pl-10"
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
               {password && !passwordLongEnough && (
-                <p className="text-xs text-red-500">Password must be at least 6 characters</p>
+                <p className="text-xs text-red-500">Password must be at least 8 characters</p>
               )}
             </div>
 

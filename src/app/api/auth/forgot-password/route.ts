@@ -28,6 +28,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { randomBytes } from 'crypto';
+import { hashToken } from '@/lib/tokens';
 import { z } from 'zod';
 
 // Validation schema for the request
@@ -55,7 +56,6 @@ export async function POST(req: NextRequest) {
 
     const { email } = validated.data;
     const normalizedEmail = email.toLowerCase().trim();
-    console.log('[FORGOT PASSWORD] Processing request for email:', normalizedEmail);
 
     // ----------------------------------------
     // STEP 2: Check if user exists
@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     await prisma.passwordResetToken.create({
       data: {
         email: normalizedEmail,
-        token,
+        token: hashToken(token), // store the hash; the raw token is only emailed
         expiresAt,
       },
     });

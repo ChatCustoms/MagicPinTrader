@@ -205,8 +205,13 @@ export async function GET(req: NextRequest) {
     // ----------------------------------------
     // RETURN RESPONSE
     // ----------------------------------------
+    // Acquisition details (price paid, where, notes) are private to the owner
+    const visiblePins = pins.map((pin) =>
+      pin.createdById === session.user.id ? pin : { ...pin, acquisition: null }
+    );
+
     return NextResponse.json({
-      pins,
+      pins: visiblePins,
       pagination: {
         page: filters.page,
         limit: filters.limit,

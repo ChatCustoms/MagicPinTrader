@@ -18,7 +18,7 @@
  * REQUEST BODY:
  * {
  *   token: string     - The reset token from the email link
- *   password: string  - The new password (min 6 characters)
+ *   password: string  - The new password (min 8 characters)
  * }
  *
  * RESPONSES:
@@ -31,11 +31,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { hash } from 'bcryptjs';
 import { z } from 'zod';
+import { hashToken } from '@/lib/tokens';
 
 // Validation schema for the request
 const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Token is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
 export async function POST(req: NextRequest) {
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
     // STEP 2: Find the reset token in database
     // ----------------------------------------
     const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { token },
+      where: { token: hashToken(token) },
     });
 
     if (!resetToken) {
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (!user) {
-      console.log('[RESET PASSWORD] User not found for email:', resetToken.email);
+      console.log('[RESET PASSWORD] User not found for token');
 
       // Delete the token since user doesn't exist
       await prisma.passwordResetToken.delete({
@@ -122,7 +123,8 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     await prisma.user.update({
       where: { id: user.id },
-      data: { hashedPassword },
+      // passwordChangedAt signs out every session issued before this moment
+      data: { hashedPassword, passwordChangedAt: new Date() },
     });
     console.log('[RESET PASSWORD] Password updated for user:', user.id);
 

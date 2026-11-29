@@ -195,7 +195,7 @@ export default function TradePage() {
                             )}
                           </div>
                           <CardDescription className="mt-2">
-                            Listed by {listing.user.name || listing.user.email}
+                            Listed by {listing.user.name || 'a collector'}
                             {listing.pin.editionSize && (
                               <span className="ml-2 text-magic-gold font-semibold">
                                 • Edition: {listing.pin.editionSize}

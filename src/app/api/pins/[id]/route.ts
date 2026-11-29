@@ -40,7 +40,6 @@ export async function GET(req: NextRequest, context: RouteParams) {
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
           },
@@ -52,7 +51,6 @@ export async function GET(req: NextRequest, context: RouteParams) {
           select: {
             id: true,
             name: true,
-            email: true,
           },
         },
       },
@@ -62,7 +60,18 @@ export async function GET(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    return NextResponse.json(pin);
+    const isOwner = pin.createdById === session.user.id;
+    const isStaff =
+      session.user.role === 'MODERATOR' || session.user.role === 'ADMIN';
+
+    // Pins that aren't approved are visible only to their creator and staff.
+    // Reply 404 rather than 403 so the existence of the pin isn't revealed.
+    if (pin.status !== 'APPROVED' && !isOwner && !isStaff) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+
+    // Acquisition details (price paid, where, notes) are private to the owner.
+    return NextResponse.json(isOwner ? pin : { ...pin, acquisition: null });
   } catch (error) {
     console.error('Error fetching pin:', error);
     return NextResponse.json(

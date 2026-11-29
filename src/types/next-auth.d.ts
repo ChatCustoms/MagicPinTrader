@@ -17,5 +17,6 @@ declare module 'next-auth/jwt' {
   interface JWT {
     id: string;
     role: 'USER' | 'MODERATOR' | 'ADMIN';
+    signedInAt?: number; // unix seconds, set once at sign-in
   }
 }
