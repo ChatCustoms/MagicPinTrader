@@ -49,6 +49,16 @@ model PasswordResetToken {
   @@index([token])
 }
 
+// Request counters for rate limiting (see src/lib/rate-limit.ts).
+// key = "<bucket>:<hashed id>:<window start ms>"
+model RateLimit {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 // Main Pin entity
 model Pin {
   id                String       @id @default(cuid())

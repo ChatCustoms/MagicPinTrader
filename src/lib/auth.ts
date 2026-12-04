@@ -1,8 +1,15 @@
-import NextAuth, { NextAuthConfig } from 'next-auth';
+import NextAuth, { CredentialsSignin, NextAuthConfig } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { compare } from 'bcryptjs';
 import { prisma } from './prisma';
 import { loginSchema } from './validations';
+import { getClientIp, rateLimit } from './rate-limit';
+
+// Thrown from authorize() so the sign-in page can tell "too many attempts"
+// apart from "wrong password" (it arrives as result.code).
+class RateLimitedSignin extends CredentialsSignin {
+  code = 'rate_limited';
+}
 
 // The session lives in a cookie, so it can only carry a short image URL.
 // Profile images saved as base64 data URLs (megabytes) would make the
@@ -20,7 +27,7 @@ export const authConfig: NextAuthConfig = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         const validated = loginSchema.safeParse(credentials);
 
         if (!validated.success) {
@@ -31,6 +38,14 @@ export const authConfig: NextAuthConfig = {
 
         // Normalize email to lowercase for case-insensitive matching
         const normalizedEmail = email.toLowerCase().trim();
+
+        // Every attempt counts, successful or not: 10 per 15 minutes from one
+        // IP, and 5 per 15 minutes against one account.
+        const byIp = await rateLimit('signin-ip', getClientIp(request.headers), 10, 15 * 60);
+        const byEmail = await rateLimit('signin-email', normalizedEmail, 5, 15 * 60);
+        if (!byIp.ok || !byEmail.ok) {
+          throw new RateLimitedSignin();
+        }
 
         const user = await prisma.user.findUnique({
           where: { email: normalizedEmail },

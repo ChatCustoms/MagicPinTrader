@@ -32,6 +32,7 @@ import { prisma } from '@/lib/prisma';
 import { hash } from 'bcryptjs';
 import { z } from 'zod';
 import { hashToken } from '@/lib/tokens';
+import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
 // Validation schema for the request
 const resetPasswordSchema = z.object({
@@ -42,6 +43,12 @@ const resetPasswordSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     console.log('[RESET PASSWORD] Processing password reset');
+
+    // 10 attempts per hour from one IP
+    const limited = await rateLimit('reset-ip', getClientIp(req.headers), 10, 60 * 60);
+    if (!limited.ok) {
+      return tooManyRequests(limited.retryAfterSeconds);
+    }
 
     // ----------------------------------------
     // STEP 1: Parse and validate request body

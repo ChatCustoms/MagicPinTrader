@@ -31,6 +31,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hash } from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { registerSchema } from '@/lib/validations';
+import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
 // ============================================
 // POST HANDLER - Create New User
@@ -39,6 +40,12 @@ import { registerSchema } from '@/lib/validations';
 export async function POST(req: NextRequest) {
   try {
     console.log('[REGISTER] Starting registration request');
+
+    // 5 registration attempts per hour from one IP
+    const limited = await rateLimit('register-ip', getClientIp(req.headers), 5, 60 * 60);
+    if (!limited.ok) {
+      return tooManyRequests(limited.retryAfterSeconds);
+    }
 
     // ----------------------------------------
     // STEP 1: Parse Request Body

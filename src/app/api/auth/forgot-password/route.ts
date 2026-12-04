@@ -29,6 +29,7 @@ import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { randomBytes } from 'crypto';
 import { hashToken } from '@/lib/tokens';
+import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { z } from 'zod';
 
 // Validation schema for the request
@@ -39,6 +40,12 @@ const forgotPasswordSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     console.log('[FORGOT PASSWORD] Processing reset request');
+
+    // 10 requests per hour from one IP
+    const byIp = await rateLimit('forgot-ip', getClientIp(req.headers), 10, 60 * 60);
+    if (!byIp.ok) {
+      return tooManyRequests(byIp.retryAfterSeconds);
+    }
 
     // ----------------------------------------
     // STEP 1: Parse and validate request body
@@ -56,6 +63,16 @@ export async function POST(req: NextRequest) {
 
     const { email } = validated.data;
     const normalizedEmail = email.toLowerCase().trim();
+
+    // 3 reset emails per hour per address. Past that, answer exactly as if
+    // an email was sent, but send nothing: this stops anyone flooding an
+    // inbox without revealing whether the account exists.
+    const byEmail = await rateLimit('forgot-email', normalizedEmail, 3, 60 * 60);
+    if (!byEmail.ok) {
+      return NextResponse.json({
+        message: 'If an account with that email exists, a password reset link has been sent.',
+      });
+    }
 
     // ----------------------------------------
     // STEP 2: Check if user exists
