@@ -116,6 +116,8 @@ export async function POST(req: NextRequest) {
   }
 }
 
+const queueStatus = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'PENDING_DELETION']);
+
 // GET /api/pins/moderate - Get pins pending moderation (moderators/admins only)
 export async function GET(req: NextRequest) {
   try {
@@ -133,15 +135,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // Unknown or out-of-range values fall back to the defaults
     const { searchParams } = new URL(req.url);
-    const status = searchParams.get('status') || 'PENDING';
-    const limit = parseInt(searchParams.get('limit') || '50');
-    const offset = parseInt(searchParams.get('offset') || '0');
+    const status = queueStatus.catch('PENDING').parse(searchParams.get('status') ?? undefined);
+    const limit = z.coerce.number().int().min(1).max(100).catch(50).parse(searchParams.get('limit') ?? undefined);
+    const offset = z.coerce.number().int().min(0).catch(0).parse(searchParams.get('offset') ?? undefined);
 
     const [pins, total] = await Promise.all([
       prisma.pin.findMany({
         where: {
-          status: status as 'PENDING' | 'APPROVED' | 'REJECTED',
+          status,
         },
         include: {
           photos: true,
@@ -183,7 +186,7 @@ export async function GET(req: NextRequest) {
       }),
       prisma.pin.count({
         where: {
-          status: status as 'PENDING' | 'APPROVED' | 'REJECTED',
+          status,
         },
       }),
     ]);

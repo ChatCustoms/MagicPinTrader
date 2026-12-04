@@ -20,7 +20,13 @@ function SignInForm() {
     password: '',
   });
 
-  const callbackUrl = searchParams?.get('callbackUrl') || '/dashboard';
+  // Only return to a page on this site. "//evil.example" and "/\evil.example"
+  // are treated by browsers as other sites, so they are rejected too.
+  const requested = searchParams?.get('callbackUrl') ?? '';
+  const callbackUrl =
+    requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\')
+      ? requested
+      : '/dashboard';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
