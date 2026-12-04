@@ -31,6 +31,7 @@ import { randomBytes } from 'crypto';
 import { hashToken } from '@/lib/tokens';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { z } from 'zod';
+import { logError } from '@/lib/log';
 
 // Validation schema for the request
 const forgotPasswordSchema = z.object({
@@ -39,7 +40,6 @@ const forgotPasswordSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    console.log('[FORGOT PASSWORD] Processing reset request');
 
     // 10 requests per hour from one IP
     const byIp = await rateLimit('forgot-ip', getClientIp(req.headers), 10, 60 * 60);
@@ -54,7 +54,6 @@ export async function POST(req: NextRequest) {
     const validated = forgotPasswordSchema.safeParse(body);
 
     if (!validated.success) {
-      console.log('[FORGOT PASSWORD] Validation failed:', validated.error.issues);
       return NextResponse.json(
         { error: 'Invalid email address' },
         { status: 400 }
@@ -85,7 +84,6 @@ export async function POST(req: NextRequest) {
 
     // If user doesn't exist, still return success to prevent email enumeration
     if (!user) {
-      console.log('[FORGOT PASSWORD] User not found, returning success anyway');
       return NextResponse.json({
         message: 'If an account with that email exists, a password reset link has been sent.',
       });
@@ -97,7 +95,6 @@ export async function POST(req: NextRequest) {
     await prisma.passwordResetToken.deleteMany({
       where: { email: normalizedEmail },
     });
-    console.log('[FORGOT PASSWORD] Cleared existing tokens');
 
     // ----------------------------------------
     // STEP 4: Generate secure reset token
@@ -116,16 +113,14 @@ export async function POST(req: NextRequest) {
         expiresAt,
       },
     });
-    console.log('[FORGOT PASSWORD] Token created, expires at:', expiresAt);
 
     // ----------------------------------------
     // STEP 6: Send password reset email
     // ----------------------------------------
     try {
       await sendPasswordResetEmail(normalizedEmail, token);
-      console.log('[FORGOT PASSWORD] Reset email sent successfully');
     } catch (emailError) {
-      console.error('[FORGOT PASSWORD] Failed to send email:', emailError);
+      logError('[FORGOT PASSWORD] Failed to send email', emailError);
       // Don't expose email sending failures to the user
       // The token is still created, so admin can manually help if needed
     }
@@ -138,16 +133,9 @@ export async function POST(req: NextRequest) {
       message: 'If an account with that email exists, a password reset link has been sent.',
     });
   } catch (error) {
-    console.error('[FORGOT PASSWORD] Error:', error);
-    // Include error details in development/debugging
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    console.error('[FORGOT PASSWORD] Error message:', errorMessage);
+    logError('[FORGOT PASSWORD] Error', error);
     return NextResponse.json(
-      {
-        error: 'An error occurred. Please try again later.',
-        // Remove this debug line in production after fixing
-        debug: process.env.NODE_ENV === 'development' ? errorMessage : undefined
-      },
+      { error: 'An error occurred. Please try again later.' },
       { status: 500 }
     );
   }

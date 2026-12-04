@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createFranchiseSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 // GET /api/lookup/franchises
 export async function GET(req: NextRequest) {
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(franchises);
   } catch (error) {
-    console.error('Error fetching franchises:', error);
+    logError('Error fetching franchises', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(franchise, { status: 201 });
   } catch (error) {
-    console.error('Error creating franchise:', error);
+    logError('Error creating franchise', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

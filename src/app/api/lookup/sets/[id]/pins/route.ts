@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { logError } from '@/lib/log';
 
 const managePinsSchema = z.object({
   pinIds: z.array(z.string()).min(1, 'At least one pin ID is required'),
@@ -63,7 +64,7 @@ export async function GET(
 
     return NextResponse.json(pins);
   } catch (error) {
-    console.error('[SET PINS] Error fetching pins:', error);
+    logError('[SET PINS] Error fetching pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -131,7 +132,7 @@ export async function POST(
       message: `Successfully added ${pinIds.length} pin(s) to set`,
     });
   } catch (error) {
-    console.error('[SET PINS] Error adding pins:', error);
+    logError('[SET PINS] Error adding pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -175,7 +176,7 @@ export async function DELETE(
       message: `Successfully removed ${pinIds.length} pin(s) from set`,
     });
   } catch (error) {
-    console.error('[SET PINS] Error removing pins:', error);
+    logError('[SET PINS] Error removing pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { logError } from '@/lib/log';
 
 // GET /api/pins/search - Search for pins with autocomplete
 export async function GET(req: NextRequest) {
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
       count: pins.length,
     });
   } catch (error) {
-    console.error('Error searching pins:', error);
+    logError('Error searching pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

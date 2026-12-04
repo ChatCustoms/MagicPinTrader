@@ -86,15 +86,13 @@ export async function sendPasswordResetEmail(email: string, token: string) {
       `,
     });
 
+    // The caller logs failures (with logError), so nothing is logged here
     if (error) {
-      console.error('[EMAIL] Failed to send password reset email:', error);
       throw error;
     }
 
-    console.log('[EMAIL] Password reset email sent successfully:', data?.id);
     return data;
   } catch (error) {
-    console.error('[EMAIL] Error sending password reset email:', error);
     throw error;
   }
 }

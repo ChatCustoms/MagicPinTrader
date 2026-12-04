@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createTradeListingSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 // GET /api/trade - List all trade listings with filters
 export async function GET(req: NextRequest) {
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(listings);
   } catch (error) {
-    console.error('Error fetching trade listings:', error);
+    logError('Error fetching trade listings', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -127,7 +128,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(listing, { status: 201 });
   } catch (error) {
-    console.error('Error creating trade listing:', error);
+    logError('Error creating trade listing', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

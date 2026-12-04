@@ -22,6 +22,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
+import { logError } from '@/lib/log';
 
 // ============================================
 // GET /api/pins - List Pins with Filters
@@ -221,7 +222,7 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error) {
-    console.error('Error fetching pins:', error);
+    logError('Error fetching pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -493,7 +494,7 @@ export async function POST(req: NextRequest) {
       message: 'Pin submitted for moderation. You will be notified once it is reviewed.',
     }, { status: 201 });
   } catch (error) {
-    console.error('Error creating pin:', error);
+    logError('Error creating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

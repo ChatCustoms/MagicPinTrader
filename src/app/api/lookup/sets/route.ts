@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createSetSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 // GET /api/lookup/sets
 export async function GET(req: NextRequest) {
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(sets);
   } catch (error) {
-    console.error('Error fetching sets:', error);
+    logError('Error fetching sets', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(set, { status: 201 });
   } catch (error) {
-    console.error('Error creating set:', error);
+    logError('Error creating set', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

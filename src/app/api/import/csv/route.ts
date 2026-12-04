@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { csvPinRowSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { logError } from '@/lib/log';
 
 const MAX_ROWS = 500;
 
@@ -251,7 +252,7 @@ export async function POST(req: NextRequest) {
           results.created++;
         }
       } catch (error) {
-        console.error(`Error processing row ${validRow.row}:`, error);
+        logError(`Error processing row ${validRow.row}`, error);
         results.errors.push(`Row ${validRow.row}: Failed to create/update pin`);
       }
     }
@@ -262,7 +263,7 @@ export async function POST(req: NextRequest) {
       message: `Import complete: ${results.created} created, ${results.updated} updated, ${results.skipped} skipped, ${results.invalid} failed`,
     });
   } catch (error) {
-    console.error('Error importing CSV:', error);
+    logError('Error importing CSV', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

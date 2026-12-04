@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { logError } from '@/lib/log';
 
 const moderatePinSchema = z.object({
   pinId: z.string(),
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
       message: `Pin ${action === 'APPROVE' ? 'approved' : 'rejected'} successfully`,
     });
   } catch (error) {
-    console.error('Error moderating pin:', error);
+    logError('Error moderating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -194,7 +195,7 @@ export async function GET(req: NextRequest) {
       offset,
     });
   } catch (error) {
-    console.error('Error fetching moderation queue:', error);
+    logError('Error fetching moderation queue', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updatePinSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest, context: RouteParams) {
     // Acquisition details (price paid, where, notes) are private to the owner.
     return NextResponse.json(isOwner ? pin : { ...pin, acquisition: null });
   } catch (error) {
-    console.error('Error fetching pin:', error);
+    logError('Error fetching pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -185,7 +186,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin);
   } catch (error) {
-    console.error('Error updating pin:', error);
+    logError('Error updating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -224,7 +225,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json({ message: 'Pin deleted successfully' });
   } catch (error) {
-    console.error('Error deleting pin:', error);
+    logError('Error deleting pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

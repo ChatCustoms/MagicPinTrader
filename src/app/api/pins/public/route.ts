@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { logError } from '@/lib/log';
 
 // GET /api/pins/public - Get all approved pins (public access)
 export async function GET(req: NextRequest) {
@@ -119,7 +120,7 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error) {
-    console.error('[PINS PUBLIC] Error fetching pins:', error);
+    logError('[PINS PUBLIC] Error fetching pins', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

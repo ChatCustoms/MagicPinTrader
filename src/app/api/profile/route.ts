@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
+import { logError } from '@/lib/log';
 
 const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Error fetching profile:', error);
+    logError('Error fetching profile', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -96,7 +97,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Error updating profile:', error);
+    logError('Error updating profile', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

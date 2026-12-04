@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { z } from 'zod';
+import { logError } from '@/lib/log';
 
 const MAX_PHOTOS_PER_PIN = 5;
 const addPhotosSchema = z.object({
@@ -79,7 +80,7 @@ export async function POST(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin);
   } catch (error) {
-    console.error('Error adding photos:', error);
+    logError('Error adding photos', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -140,7 +141,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin);
   } catch (error) {
-    console.error('Error deleting photos:', error);
+    logError('Error deleting photos', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

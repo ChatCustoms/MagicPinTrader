@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { logError } from '@/lib/log';
 
 const roleSchema = z.object({
   role: z.enum(['USER', 'MODERATOR', 'ADMIN']),
@@ -67,7 +68,7 @@ export async function PATCH(
       user: updatedUser,
     });
   } catch (error) {
-    console.error('[USERS] Error updating user role:', error);
+    logError('[USERS] Error updating user role', error);
 
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });

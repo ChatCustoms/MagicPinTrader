@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createTagSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 // GET /api/lookup/tags
 export async function GET(req: NextRequest) {
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(tags);
   } catch (error) {
-    console.error('Error fetching tags:', error);
+    logError('Error fetching tags', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(tag, { status: 201 });
   } catch (error) {
-    console.error('Error creating tag:', error);
+    logError('Error creating tag', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

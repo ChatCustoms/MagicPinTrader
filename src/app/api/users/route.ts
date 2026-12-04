@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { logError } from '@/lib/log';
 
 // GET /api/users - List all users (ADMIN and MODERATOR only)
 export async function GET(req: NextRequest) {
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ users });
   } catch (error) {
-    console.error('[USERS] Error fetching users:', error);
+    logError('[USERS] Error fetching users', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

@@ -32,6 +32,7 @@ import { hash } from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { registerSchema } from '@/lib/validations';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { logError } from '@/lib/log';
 
 // ============================================
 // POST HANDLER - Create New User
@@ -39,7 +40,6 @@ import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
-    console.log('[REGISTER] Starting registration request');
 
     // 5 registration attempts per hour from one IP
     const limited = await rateLimit('register-ip', getClientIp(req.headers), 5, 60 * 60);
@@ -51,7 +51,6 @@ export async function POST(req: NextRequest) {
     // STEP 1: Parse Request Body
     // ----------------------------------------
     const body = await req.json();
-    console.log('[REGISTER] Received body:', { email: body.email, hasName: !!body.name });
 
     // ----------------------------------------
     // STEP 2: Validate Input Data
@@ -62,7 +61,6 @@ export async function POST(req: NextRequest) {
 
     if (!validated.success) {
       // Validation failed - return detailed error messages
-      console.log('[REGISTER] Validation failed:', validated.error.issues);
       return NextResponse.json(
         { error: 'Validation failed', details: validated.error.issues },
         { status: 400 }
@@ -71,7 +69,6 @@ export async function POST(req: NextRequest) {
 
     // Extract validated data
     const { name, email, password } = validated.data;
-    console.log('[REGISTER] Validation successful, checking for existing user');
 
     // ----------------------------------------
     // STEP 3: Check for Existing User
@@ -80,7 +77,6 @@ export async function POST(req: NextRequest) {
     const existingUser = await prisma.user.findUnique({
       where: { email },
     });
-    console.log('[REGISTER] Existing user check complete:', { exists: !!existingUser });
 
     if (existingUser) {
       // User with this email already exists - return conflict error
@@ -95,16 +91,13 @@ export async function POST(req: NextRequest) {
     // Uses bcrypt with 12 rounds for security
     // NEVER store plain-text passwords!
     // ----------------------------------------
-    console.log('[REGISTER] Hashing password');
     const hashedPassword = await hash(password, 12);
-    console.log('[REGISTER] Password hashed successfully');
 
     // ----------------------------------------
     // STEP 5: Create User in Database
     // New users start with 'USER' role by default
     // Password is stored as hashed value
     // ----------------------------------------
-    console.log('[REGISTER] Creating user in database');
     const user = await prisma.user.create({
       data: {
         name,
@@ -121,7 +114,6 @@ export async function POST(req: NextRequest) {
         createdAt: true,
       },
     });
-    console.log('[REGISTER] User created successfully:', { id: user.id, email: user.email });
 
     // ----------------------------------------
     // STEP 6: Return Success Response
@@ -131,23 +123,8 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
-    // ----------------------------------------
-    // ERROR HANDLING
-    // Log detailed error information for debugging
-    // Return generic error message to client (security best practice)
-    // ----------------------------------------
-    console.error('[REGISTER] Registration error:', error);
-    console.error('[REGISTER] Error details:', {
-      name: error instanceof Error ? error.name : 'Unknown',
-      message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
-    });
-    return NextResponse.json(
-      {
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : String(error)
-      },
-      { status: 500 }
-    );
+    // Log the error type and message only; the client gets a generic reply
+    logError('[REGISTER] Registration error', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

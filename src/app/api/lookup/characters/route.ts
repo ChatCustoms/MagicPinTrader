@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createCharacterSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 // GET /api/lookup/characters - List all characters
 export async function GET(req: NextRequest) {
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(characters);
   } catch (error) {
-    console.error('Error fetching characters:', error);
+    logError('Error fetching characters', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(character, { status: 201 });
   } catch (error) {
-    console.error('Error creating character:', error);
+    logError('Error creating character', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

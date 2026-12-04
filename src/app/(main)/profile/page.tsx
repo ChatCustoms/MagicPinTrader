@@ -35,25 +35,19 @@ export default function ProfilePage() {
   useEffect(() => {
     const fetchProfile = async () => {
       try {
-        console.log('Fetching profile with session:', session);
 
         if (!session?.user) {
-          console.error('No session user found');
           throw new Error('Not authenticated');
         }
 
-        console.log('Making API call to /api/profile');
         const res = await fetch('/api/profile');
-        console.log('Profile API response status:', res.status);
 
         if (!res.ok) {
           const errorData = await res.json();
-          console.error('Profile API error:', errorData);
           throw new Error(errorData.error || 'Failed to load profile');
         }
 
         const data = await res.json();
-        console.log('Profile data loaded:', data);
 
         setProfileData({
           name: data.name || '',
@@ -72,15 +66,11 @@ export default function ProfilePage() {
       }
     };
 
-    // Check session status
-    console.log('Session status:', { session, loading });
 
     if (session?.user) {
-      console.log('Session ready, fetching profile');
       fetchProfile();
     } else if (session === null) {
       // Session is explicitly null (not authenticated)
-      console.log('No session, redirecting...');
       setLoading(false);
       router.push('/auth/signin');
     }

@@ -33,6 +33,7 @@ import { hash } from 'bcryptjs';
 import { z } from 'zod';
 import { hashToken } from '@/lib/tokens';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { logError } from '@/lib/log';
 
 // Validation schema for the request
 const resetPasswordSchema = z.object({
@@ -42,7 +43,6 @@ const resetPasswordSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    console.log('[RESET PASSWORD] Processing password reset');
 
     // 10 attempts per hour from one IP
     const limited = await rateLimit('reset-ip', getClientIp(req.headers), 10, 60 * 60);
@@ -57,7 +57,6 @@ export async function POST(req: NextRequest) {
     const validated = resetPasswordSchema.safeParse(body);
 
     if (!validated.success) {
-      console.log('[RESET PASSWORD] Validation failed:', validated.error.issues);
       return NextResponse.json(
         { error: 'Invalid request', details: validated.error.issues },
         { status: 400 }
@@ -74,7 +73,6 @@ export async function POST(req: NextRequest) {
     });
 
     if (!resetToken) {
-      console.log('[RESET PASSWORD] Token not found');
       return NextResponse.json(
         { error: 'Invalid or expired reset link. Please request a new one.' },
         { status: 400 }
@@ -85,7 +83,6 @@ export async function POST(req: NextRequest) {
     // STEP 3: Check if token has expired
     // ----------------------------------------
     if (new Date() > resetToken.expiresAt) {
-      console.log('[RESET PASSWORD] Token has expired');
 
       // Delete the expired token
       await prisma.passwordResetToken.delete({
@@ -106,7 +103,6 @@ export async function POST(req: NextRequest) {
     });
 
     if (!user) {
-      console.log('[RESET PASSWORD] User not found for token');
 
       // Delete the token since user doesn't exist
       await prisma.passwordResetToken.delete({
@@ -122,7 +118,6 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     // STEP 5: Hash the new password
     // ----------------------------------------
-    console.log('[RESET PASSWORD] Hashing new password');
     const hashedPassword = await hash(password, 12);
 
     // ----------------------------------------
@@ -133,7 +128,6 @@ export async function POST(req: NextRequest) {
       // passwordChangedAt signs out every session issued before this moment
       data: { hashedPassword, passwordChangedAt: new Date() },
     });
-    console.log('[RESET PASSWORD] Password updated for user:', user.id);
 
     // ----------------------------------------
     // STEP 7: Delete all reset tokens for this email
@@ -142,7 +136,6 @@ export async function POST(req: NextRequest) {
     await prisma.passwordResetToken.deleteMany({
       where: { email: resetToken.email },
     });
-    console.log('[RESET PASSWORD] Cleared all reset tokens for email');
 
     // ----------------------------------------
     // STEP 8: Return success response
@@ -151,7 +144,7 @@ export async function POST(req: NextRequest) {
       message: 'Password reset successfully. You can now sign in with your new password.',
     });
   } catch (error) {
-    console.error('[RESET PASSWORD] Error:', error);
+    logError('[RESET PASSWORD] Error', error);
     return NextResponse.json(
       { error: 'An error occurred. Please try again later.' },
       { status: 500 }

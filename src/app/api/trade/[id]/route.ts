@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updateTradeListingSchema } from '@/lib/validations';
+import { logError } from '@/lib/log';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -62,7 +63,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(updated);
   } catch (error) {
-    console.error('Error updating trade listing:', error);
+    logError('Error updating trade listing', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
@@ -101,7 +102,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json({ message: 'Trade listing deleted' });
   } catch (error) {
-    console.error('Error deleting trade listing:', error);
+    logError('Error deleting trade listing', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }
