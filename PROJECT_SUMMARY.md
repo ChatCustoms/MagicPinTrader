@@ -1,302 +1,66 @@
-# Disney Pin Collection - Project Summary
+# Magic Pin Trader: Project Summary
 
-## What's Been Built
+Last updated: December 2026. Setup and architecture are in the [README](README.md).
 
-A complete backend API for a Disney pin collection web app with all MVP features implemented.
+## Goal
 
-## Completed Components
+At a Disney park, on an iPhone or Samsung phone, photograph a pin and find out whether you already own it. Users share one catalog of pins, so a pin photographed by one user can be matched by everyone; each user's collection stays private.
 
-### ✅ Database Layer
-- **Prisma schema** with 12 models covering all requirements
-- Complete entity relationships (one-to-one, one-to-many, many-to-many)
-- Optimized indexes for common queries
-- Phase 2 valuation model (PricePoint) already included
+## Constraints
 
-### ✅ Authentication & Authorization
-- NextAuth v5 integration with JWT sessions
-- Credentials provider (email/password)
-- User registration endpoint
-- Role-based access (USER/ADMIN)
-- Server-side authorization on all protected routes
-- bcryptjs password hashing (12 rounds)
+- **Zero cost:** free tiers only. Avoid anything that could bill, has terms that don't fit (Vercel Hobby is for non-commercial use), or pauses when idle (a free Supabase project pauses after a period of inactivity).
+- **Private by default:** a user's collection details are visible only to that user.
+- **No scraping** of sites against their terms.
+- **Estimated pin value** is out of scope for now.
 
-### ✅ API Endpoints
+## Current state
 
-**Authentication**
-- `POST /api/auth/register` - User registration
-- `POST /api/auth/[...nextauth]` - Sign in/out (NextAuth)
+Working and deployed:
 
-**Pins** (Full CRUD)
-- `GET /api/pins` - List with advanced filtering (11 filter types)
-- `POST /api/pins` - Create with nested relations
-- `GET /api/pins/[id]` - Get detailed pin
-- `PATCH /api/pins/[id]` - Update with authorization
-- `DELETE /api/pins/[id]` - Delete with authorization
+- Accounts: register, sign in, password reset by email, roles (user, moderator, admin).
+- Pins: create, edit, delete, up to 5 photos each, sets, characters, franchises, tags.
+- Moderation: new pins start as pending; moderators approve or reject them.
+- Trade board: list pins for trade (other users are shown by name, never email).
 
-**Lookups** (Auto-complete & reference data)
-- `GET/POST /api/lookup/characters`
-- `GET/POST /api/lookup/franchises`
-- `GET/POST /api/lookup/sets`
-- `GET/POST /api/lookup/tags`
-All support search and return pin counts
+Security work completed in late 2026:
 
-**Trading**
-- `GET /api/trade` - List with status filtering
-- `POST /api/trade` - Create listing
-- `PATCH /api/trade/[id]` - Update status
-- `DELETE /api/trade/[id]` - Remove listing
+- Other users' acquisition details (price paid, where, notes) are hidden; unapproved pins are hidden from non-owners.
+- Reset tokens stored hashed; a password reset signs out older sessions.
+- Rate limits on authentication, uploads and CSV import.
+- Row level security on all tables (they were readable and writable through Supabase's Data API).
+- Photos moved from base64 in the database to Cloudinary, with server-signed, per-user upload folders.
+- CSV import can no longer overwrite other users' pins; capped at 500 rows.
+- No emails, tokens or query arguments in logs or error responses.
+- Sign-in required on app pages, security headers and a Content-Security-Policy, open redirect fixed.
 
-**Import/Export**
-- `POST /api/import/csv` - Bulk import with validation
-  - Dry-run mode for preview
-  - Auto-creates missing lookups
-  - Idempotent on UPC/SKU
-  - Row-by-row error reporting
+Still open:
 
-**File Upload**
-- `POST /api/upload/signature` - Cloudinary upload signatures
+- Verify a sending domain in Resend (reset emails currently reach only the account owner), then add email verification at sign-up. Until then, registering with an existing email returns a 409, which reveals that the account exists (rate limited).
+- Rotate the Resend API key and the production `AUTH_SECRET`. An older deployment ran a vulnerable Next.js version and real users have signed up.
+- `npm audit` findings, including next-auth / @auth/core.
+- Theme colors (`magic-*`) don't render; fixing them changes the app's look, so it needs a visual review.
+- Delete Cloudinary files when photos are deleted.
 
-### ✅ Data Validation
-- Comprehensive Zod schemas for all inputs
-- Type-safe request/response handling
-- CSV row validation with detailed error messages
-- Type exports for use in UI components
+## Next: data model split
 
-### ✅ Infrastructure
-- Prisma client singleton (prevents connection pool issues)
-- Cloudinary integration utilities
-- Environment configuration with examples
-- Development-friendly logging
+Today a single `Pin` table holds both the shared catalog entry and one user's copy of it. That mix caused the privacy issues above. The plan:
 
-### ✅ Documentation
-- Comprehensive README with setup instructions
-- SETUP.md with step-by-step quickstart
-- API_EXAMPLES.md with curl examples for all endpoints
-- Inline code comments
+- **Pin** (shared catalog): name, photos, image fingerprint, moderation status, creator.
+- **CollectionItem** (per user): condition, notes, acquisition details, trade status, the user's own photo.
 
-## File Structure
+The change needs a migration that moves existing rows into the new shape. It will be designed and reviewed before anything is applied.
 
-```
-src/
-├── app/api/
-│   ├── auth/
-│   │   ├── [...nextauth]/route.ts    # NextAuth handler
-│   │   └── register/route.ts         # User registration
-│   ├── pins/
-│   │   ├── route.ts                  # List & create
-│   │   └── [id]/route.ts             # Get, update, delete
-│   ├── lookup/
-│   │   ├── characters/route.ts
-│   │   ├── franchises/route.ts
-│   │   ├── sets/route.ts
-│   │   └── tags/route.ts
-│   ├── trade/
-│   │   ├── route.ts                  # List & create
-│   │   └── [id]/route.ts             # Update, delete
-│   ├── import/
-│   │   └── csv/route.ts              # Bulk CSV import
-│   └── upload/
-│       └── signature/route.ts        # Cloudinary signatures
-├── lib/
-│   ├── auth.ts                       # NextAuth config
-│   ├── prisma.ts                     # Database client
-│   ├── cloudinary.ts                 # Upload utilities
-│   └── validations.ts                # Zod schemas
-└── types/
-    └── next-auth.d.ts                # Type extensions
+## Photo matching
 
-prisma/
-└── schema.prisma                     # Complete database schema
-```
+- Runs in the browser with transformers.js (`Xenova/clip-vit-base-patch32`, q8). Fingerprints are stored in Postgres with pgvector and searched by cosine similarity.
+- The app always shows the top 3 to 5 matches and asks the user to confirm. It never creates a pin automatically.
+- **Feasibility test (passed):** about 1.2 s per photo on iPhone and 0.9 s on Samsung, with no crashes. A pin in the reference set scored 0.858 (iPhone) and 0.779 (Samsung). The best score for a pin not in the set was 0.683 and 0.623.
+- **Raw scores are not comparable across devices,** so matching relies on ranking plus user confirmation, not a fixed threshold.
+- **Untested:** only 4 reference pins were used. Lookalike pins (editions, glitter, colorways) and a large catalog are the expected weak spots.
 
-## Features Implemented
+## Later
 
-### Pin Management
-- Create/read/update/delete pins
-- Rich metadata (15+ fields)
-- Photo management (multiple per pin)
-- Acquisition tracking (source, date, price)
-- Many-to-many relationships (sets, characters, tags)
-
-### Advanced Filtering
-Pins can be filtered by:
-- Full-text search (title, description, backstamp)
-- Release year
-- Limited edition status
-- Edition size range (min/max)
-- Manufacturer
-- Franchise
-- Set membership
-- Character appearance
-- Tag classification
-- Sorting (createdAt, releaseYear, title, editionSize)
-- Pagination (configurable page size)
-
-### Trading System
-- List personal pins for trade
-- Status tracking (LISTED → PENDING → TRADED)
-- Filter by status and user
-- Ownership validation
-- Trade notes/comments
-
-### CSV Import
-- Bulk import from spreadsheet data
-- Preview mode (dry-run)
-- Auto-create lookups (characters, franchises, sets, tags)
-- Comma-separated values support
-- Idempotent updates via UPC/SKU
-- Detailed validation reporting
-- Success/failure statistics
-
-### Security
-- Password hashing (bcryptjs)
-- JWT session tokens (NextAuth)
-- Server-side authorization
-- Input validation (Zod)
-- SQL injection protection (Prisma)
-- Ownership checks on mutations
-
-## What's NOT Yet Built
-
-### Frontend UI
-- No pages or components yet
-- No forms or user interactions
-- No data fetching hooks
-
-**To complete the frontend:**
-1. Install shadcn/ui: `npx shadcn@latest init`
-2. Create page structure in `src/app/`
-3. Add components (forms, cards, tables, modals)
-4. Set up data fetching (React Query or SWR)
-5. Build responsive layouts
-
-### Nice-to-Have (Future)
-- Admin dashboard
-- Export to CSV endpoint
-- Email notifications
-- Public sharing links
-- OAuth providers (Google, Apple)
-- Image EXIF extraction
-- Duplicate detection
-- Rate limiting middleware
-
-## Database Schema Summary
-
-**Core Models:**
-- User (auth & ownership)
-- Pin (main entity with 18 fields)
-- Set, Character, Franchise, Tag (lookups)
-- Photo (Cloudinary URLs)
-- Acquisition (purchase tracking)
-- TradeListing (trading board)
-- PricePoint (valuation - Phase 2)
-
-**Join Tables:**
-- PinOnSet
-- PinOnCharacter
-- PinOnTag
-
-**Total:** 12 models, 3 enums
-
-## Technology Choices
-
-### Why These?
-- **Next.js 15** - Latest with App Router, server components
-- **TypeScript** - Type safety across stack
-- **Prisma** - Best-in-class ORM for PostgreSQL
-- **NextAuth v5** - Industry standard for Next.js auth
-- **Zod** - Runtime validation with TypeScript inference
-- **Cloudinary** - Scalable image hosting with transformations
-- **bcryptjs** - Proven password hashing
-- **PapaParse** - Robust CSV parsing
-
-### Production Ready?
-**Backend:** Yes
-- All CRUD operations work
-- Authentication secure
-- Input validation complete
-- Error handling comprehensive
-- Ready for database connection
-
-**Frontend:** No
-- Needs UI implementation
-- Need to build forms, tables, cards
-- Need routing and navigation
-- Need data fetching layer
-
-## Next Steps
-
-### To Get Running (30 minutes)
-1. Set up PostgreSQL database (local or hosted)
-2. Update `.env` with DATABASE_URL and secrets
-3. Run `npx prisma migrate dev --name init`
-4. Run `npm run dev`
-5. Test API with curl (see API_EXAMPLES.md)
-
-### To Build UI (2-3 days)
-1. Install shadcn/ui
-2. Create authentication pages (sign in, register)
-3. Build dashboard with stats
-4. Create pin list with filters
-5. Build pin detail/edit form
-6. Add photo upload component
-7. Create trading board page
-8. Build CSV import wizard
-
-### To Deploy (1 hour)
-1. Set up Vercel account
-2. Create production PostgreSQL (Supabase/Neon)
-3. Set environment variables in Vercel
-4. Deploy: `vercel`
-5. Run migrations on production DB
-6. Create first user via API
-
-## Support Files Created
-
-- `README.md` - Complete project documentation
-- `SETUP.md` - Quick start guide
-- `API_EXAMPLES.md` - API testing examples
-- `.env.example` - Environment template
-- This file (`PROJECT_SUMMARY.md`)
-
-## Cost Estimate (Free Tier)
-
-- **Vercel** - Free (hobby plan)
-- **PostgreSQL** - Free (Supabase/Neon 500MB)
-- **Cloudinary** - Free (25GB storage, 25GB bandwidth)
-- **Domain** - $12/year (optional, Vercel provides free .vercel.app)
-
-**Total:** $0/month for small-scale use
-
-## Questions?
-
-1. Check README.md for setup
-2. See SETUP.md for quickstart
-3. Review API_EXAMPLES.md for testing
-4. Inspect code - everything is commented
-5. Run `npx prisma studio` to explore database
-
-## Success Criteria
-
-You'll know it's working when you can:
-- ✅ Register a user
-- ✅ Create a pin via API
-- ✅ Filter pins by various criteria
-- ✅ Upload photos to Cloudinary
-- ✅ List pins for trade
-- ✅ Import pins from CSV
-- ✅ View data in Prisma Studio
-
-## Final Notes
-
-This is a complete, production-ready backend API. It follows best practices:
-- Separation of concerns
-- Type safety end-to-end
-- Secure by default
-- Scalable architecture
-- Well documented
-- Ready for UI layer
-
-The hardest parts are done. Adding the UI is straightforward with shadcn/ui and the existing API structure.
-
-Happy pin collecting! 📌
+- Phone-first PWA with an offline cache of the user's own collection. The server stays the source of truth, because iOS can clear stored data.
+- Report button, upload limits and other moderation tools.
+- Wishlist, duplicates and trade list, set completion tracker, CSV export.
+- Rebuild CSV import as "add to my collection" on the new data model.
