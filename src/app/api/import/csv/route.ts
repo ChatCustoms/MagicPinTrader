@@ -3,6 +3,9 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { csvPinRowSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
+import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
+
+const MAX_ROWS = 500;
 
 interface CsvRow {
   row: number;
@@ -19,6 +22,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    // 10 imports (including dry runs) per hour per user
+    const limited = await rateLimit('import-user', session.user.id, 10, 60 * 60);
+    if (!limited.ok) {
+      return tooManyRequests(limited.retryAfterSeconds);
+    }
+
     const body = await req.json();
     const { rows, dryRun = false } = body;
 
@@ -29,6 +38,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (rows.length > MAX_ROWS) {
+      return NextResponse.json(
+        { error: `Too many rows: the limit is ${MAX_ROWS} per import` },
+        { status: 400 }
+      );
+    }
+
+    const isAdmin = session.user.role === 'ADMIN';
+
     const validatedRows: CsvRow[] = [];
     const results = {
       total: rows.length,
@@ -36,6 +54,7 @@ export async function POST(req: NextRequest) {
       invalid: 0,
       created: 0,
       updated: 0,
+      skipped: 0,
       errors: [] as string[],
     };
 
@@ -163,8 +182,13 @@ export async function POST(req: NextRequest) {
           franchiseId: franchise?.id || null,
         };
 
-        if (existingPin) {
-          // Update existing pin
+        if (existingPin && existingPin.createdById !== session.user.id && !isAdmin) {
+          // The catalog is shared: a row may only update a pin its importer
+          // created. Anything else is left untouched.
+          results.skipped++;
+          results.errors.push(`Row ${validRow.row}: a pin with this UPC/SKU is already in the catalog; skipped`);
+        } else if (existingPin) {
+          // Update existing pin (own pin, or admin). Status is unchanged.
           await prisma.pin.update({
             where: { id: existingPin.id },
             data: {
@@ -185,7 +209,7 @@ export async function POST(req: NextRequest) {
           });
           results.updated++;
         } else {
-          // Create new pin
+          // Create new pin (status defaults to PENDING for moderation)
           await prisma.pin.create({
             data: {
               ...pinData,
@@ -235,7 +259,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       dryRun: false,
       results,
-      message: `Import complete: ${results.created} created, ${results.updated} updated, ${results.invalid} failed`,
+      message: `Import complete: ${results.created} created, ${results.updated} updated, ${results.skipped} skipped, ${results.invalid} failed`,
     });
   } catch (error) {
     console.error('Error importing CSV:', error);
