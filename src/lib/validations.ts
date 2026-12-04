@@ -32,14 +32,10 @@ export const createPinSchema = z.object({
   // Relations (IDs)
   franchiseId: z.string().optional().nullable(),
 
-  // Acquisition details (nested)
-  acquisition: z.object({
-    source: z.string().optional().nullable(),
-    location: z.string().optional().nullable(),
-    date: z.string().datetime().optional().nullable(),
-    pricePaid: z.number().positive().optional().nullable(),
-    notes: z.string().optional().nullable(),
-  }).optional().nullable(),
+  // The submitter's own copy, created with the pin (defaults to one owned copy)
+  item: z.lazy(() => collectionItemInputSchema).optional(),
+  // Set after the user reviewed the similar pins and says this one is different
+  confirmNotDuplicate: z.boolean().optional(),
 
   // Arrays of IDs or names (for creation)
   setIds: z.array(z.string()).optional(),
@@ -51,7 +47,29 @@ export const createPinSchema = z.object({
   photoUrls: z.array(z.string().max(500)).max(5, 'A pin can have at most 5 photos').optional(),
 });
 
-export const updatePinSchema = createPinSchema.partial();
+export const updatePinSchema = createPinSchema.omit({ item: true, photoUrls: true, confirmNotDuplicate: true }).partial();
+
+// A user's copy (or wish) of a catalog pin
+const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid date');
+export const collectionItemInputSchema = z.object({
+  kind: z.enum(['OWNED', 'WISHLIST']).default('OWNED'),
+  quantity: z.number().int().min(1).max(999).default(1),
+  condition: z.enum(['NEW', 'EXCELLENT', 'GOOD', 'FAIR', 'POOR']).optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
+  // Must be the owner's own Cloudinary upload; checked in the route
+  photoUrl: z.string().max(500).optional().nullable(),
+  source: z.string().max(200).optional().nullable(),
+  location: z.string().max(200).optional().nullable(),
+  acquiredAt: isoDate.optional().nullable(),
+  pricePaid: z.number().min(0).max(1_000_000).optional().nullable(),
+});
+
+export const addToCollectionSchema = collectionItemInputSchema.extend({
+  pinId: z.string().min(1),
+});
+
+// Changing a kind (owned <-> wishlist) is done by removing and re-adding
+export const updateCollectionItemSchema = collectionItemInputSchema.omit({ kind: true }).partial();
 
 // Lookup schemas
 export const createSetSchema = z.object({
@@ -74,8 +92,8 @@ export const createTagSchema = z.object({
 
 // Trade listing schemas
 export const createTradeListingSchema = z.object({
-  pinId: z.string(),
-  note: z.string().optional().nullable(),
+  collectionItemId: z.string().min(1), // one of the caller's OWNED items
+  note: z.string().max(1000).optional().nullable(),
 });
 
 export const updateTradeListingSchema = z.object({

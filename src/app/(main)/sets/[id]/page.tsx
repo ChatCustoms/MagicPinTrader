@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -44,6 +45,11 @@ export default function SetDetailPage() {
   const [pinSearchQuery, setPinSearchQuery] = useState('');
 
   const queryClient = useQueryClient();
+
+  // Set membership is catalog data: only staff change it for approved pins
+  // (submitters add their own pending pins to sets from the pin's page)
+  const { data: session } = useSession();
+  const isStaff = session?.user?.role === 'MODERATOR' || session?.user?.role === 'ADMIN';
 
   // Fetch set details
   const { data: set, isLoading: setLoading } = useQuery<PinSet>({
@@ -207,6 +213,7 @@ export default function SetDetailPage() {
             </div>
           </div>
 
+          {isStaff && (
           <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
             <DialogTrigger asChild>
               <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
@@ -315,6 +322,7 @@ export default function SetDetailPage() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+          )}
         </div>
       </div>
 
@@ -353,6 +361,7 @@ export default function SetDetailPage() {
               key={pin.id}
               className="border-border bg-card hover:border-magic-gold hover:shadow-lg transition-all group relative"
             >
+              {isStaff && (
               <Button
                 variant="destructive"
                 size="icon"
@@ -362,6 +371,7 @@ export default function SetDetailPage() {
               >
                 <X className="h-4 w-4" />
               </Button>
+              )}
 
               <Link href={`/pins/${pin.id}`}>
                 {pin.photos[0] && (
@@ -404,7 +414,7 @@ export default function SetDetailPage() {
                 ? 'Try adjusting your search terms'
                 : 'Get started by adding pins to this set'}
             </p>
-            {!searchQuery && (
+            {!searchQuery && isStaff && (
               <Button
                 className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
                 onClick={() => setIsAddDialogOpen(true)}

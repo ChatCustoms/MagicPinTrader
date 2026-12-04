@@ -78,6 +78,62 @@ export function useDeletePin() {
 }
 
 // Lookups
+// ============================================
+// MY COLLECTION (private to the signed-in user)
+// ============================================
+export function useCollection(filters?: Record<string, any>) {
+  const params = new URLSearchParams();
+  Object.entries(filters ?? {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') params.append(key, String(value));
+  });
+  return useQuery({
+    queryKey: ['collection', filters],
+    queryFn: () => fetcher(`/api/collection?${params.toString()}`),
+  });
+}
+
+// After any change to my items, refresh my collection and the pin views
+// that show "in your collection"
+function invalidateCollection(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['collection'] });
+  queryClient.invalidateQueries({ queryKey: ['pins'] });
+  queryClient.invalidateQueries({ queryKey: ['pin'] });
+}
+
+export function useAddToCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { pinId: string; kind?: 'OWNED' | 'WISHLIST'; [key: string]: unknown }) =>
+      fetcher('/api/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => invalidateCollection(queryClient),
+  });
+}
+
+export function useUpdateCollectionItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...data }: { id: string; [key: string]: unknown }) =>
+      fetcher(`/api/collection/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => invalidateCollection(queryClient),
+  });
+}
+
+export function useRemoveFromCollection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => fetcher(`/api/collection/${id}`, { method: 'DELETE' }),
+    onSuccess: () => invalidateCollection(queryClient),
+  });
+}
+
 export function useCharacters(search?: string) {
   return useQuery({
     queryKey: ['characters', search],
@@ -121,7 +177,8 @@ export function useTradeListings(filters?: { status?: string; userId?: string })
 export function useCreateTradeListing() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: { pinId: string; note?: string }) =>
+    // collectionItemId: one of your OWNED collection items
+    mutationFn: (data: { collectionItemId: string; note?: string }) =>
       fetcher('/api/trade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

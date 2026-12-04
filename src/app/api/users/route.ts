@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
         _count: {
           select: {
             pinsCreated: true,
-            tradeListings: true,
+            collectionItems: true,
           },
         },
       },

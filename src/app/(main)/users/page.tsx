@@ -47,7 +47,7 @@ type User = {
   updatedAt: string;
   _count: {
     pinsCreated: number;    // Number of pins this user has submitted
-    tradeListings: number;  // Number of trade listings this user has
+    collectionItems: number;  // Number of pins in this user's collection or wishlist
   };
 };
 

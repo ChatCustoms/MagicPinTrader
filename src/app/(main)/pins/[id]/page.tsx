@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { YourCopyPanel } from '@/components/pins/your-copy-panel';
 
 interface PinDetailProps {
   params: Promise<{
@@ -28,34 +29,33 @@ export default function PinDetailPage({ params }: PinDetailProps) {
   const [selectedSets, setSelectedSets] = useState<Set<string>>(new Set());
   const [addingToSets, setAddingToSets] = useState(false);
 
-  useEffect(() => {
-    const fetchPin = async () => {
-      try {
-        const res = await fetch(`/api/pins/${id}`);
-        if (!res.ok) {
-          throw new Error('Pin not found');
-        }
-        const data = await res.json();
-
-        // Transform nested API response to match expected structure
-        const transformedData = {
-          ...data,
-          sets: data.sets?.map((s: any) => s.set) || [],
-          characters: data.characters?.map((c: any) => c.character) || [],
-          tags: data.tags?.map((t: any) => t.tag) || [],
-        };
-
-        setPin(transformedData);
-      } catch (error: any) {
-        toast.error(error.message || 'Failed to load pin');
-        router.push('/pins');
-      } finally {
-        setLoading(false);
+  // Loads the catalog pin plus the caller's own copy of it (myItems)
+  const loadPin = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/pins/${id}`);
+      if (!res.ok) {
+        throw new Error('Pin not found');
       }
-    };
+      const data = await res.json();
 
-    fetchPin();
+      // Transform nested API response to match expected structure
+      setPin({
+        ...data,
+        sets: data.sets?.map((s: any) => s.set) || [],
+        characters: data.characters?.map((c: any) => c.character) || [],
+        tags: data.tags?.map((t: any) => t.tag) || [],
+      });
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to load pin');
+      router.push('/pins');
+    } finally {
+      setLoading(false);
+    }
   }, [id, router]);
+
+  useEffect(() => {
+    loadPin();
+  }, [loadPin]);
 
   const handleDelete = async () => {
     if (!confirm('Are you sure you want to delete this pin? This action cannot be undone.')) {
@@ -69,7 +69,8 @@ export default function PinDetailPage({ params }: PinDetailProps) {
       });
 
       if (!res.ok) {
-        throw new Error('Failed to delete pin');
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to delete pin');
       }
 
       toast.success('Pin deleted successfully');
@@ -108,24 +109,17 @@ export default function PinDetailPage({ params }: PinDetailProps) {
         })
       );
 
-      await Promise.all(promises);
+      const results = await Promise.all(promises);
+      if (results.some((r) => !r.ok)) {
+        throw new Error('Failed to add pin to sets');
+      }
 
       toast.success(`Pin added to ${selectedSets.size} set(s) successfully`);
       setIsAddToSetDialogOpen(false);
       setSelectedSets(new Set());
 
       // Refresh pin data to show updated sets
-      const res = await fetch(`/api/pins/${id}`);
-      if (res.ok) {
-        const data = await res.json();
-        const transformedData = {
-          ...data,
-          sets: data.sets?.map((s: any) => s.set) || [],
-          characters: data.characters?.map((c: any) => c.character) || [],
-          tags: data.tags?.map((t: any) => t.tag) || [],
-        };
-        setPin(transformedData);
-      }
+      await loadPin();
     } catch (error) {
       toast.error('Failed to add pin to sets');
     } finally {
@@ -170,9 +164,11 @@ export default function PinDetailPage({ params }: PinDetailProps) {
         <Button variant="ghost" asChild className="-ml-4">
           <Link href="/pins">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Pins
+            My Collection
           </Link>
         </Button>
+        {/* Catalog edits: staff, or the submitter until the pin is approved */}
+        {pin.canEdit && (
         <div className="flex gap-2">
           <Dialog open={isAddToSetDialogOpen} onOpenChange={(open) => {
             setIsAddToSetDialogOpen(open);
@@ -298,6 +294,7 @@ export default function PinDetailPage({ params }: PinDetailProps) {
             {deleting ? 'Deleting...' : 'Delete'}
           </Button>
         </div>
+        )}
       </div>
 
       {/* Main Content */}
@@ -360,8 +357,20 @@ export default function PinDetailPage({ params }: PinDetailProps) {
                   {pin.franchise.name}
                 </Badge>
               )}
+              {pin.status !== 'APPROVED' && (
+                <Badge variant="outline" className="text-sm">
+                  {pin.status === 'PENDING' ? 'Pending review' : pin.status === 'REJECTED' ? 'Rejected' : pin.status}
+                </Badge>
+              )}
             </div>
           </div>
+
+          <YourCopyPanel
+            pinId={pin.id}
+            pinApproved={pin.status === 'APPROVED'}
+            items={pin.myItems || []}
+            onChanged={loadPin}
+          />
 
           {/* Description */}
           {pin.description && (
@@ -494,33 +503,19 @@ export default function PinDetailPage({ params }: PinDetailProps) {
             </Card>
           )}
 
-          {/* Purchase Info */}
-          {pin.acquisition && (
+          {/* Who offers this pin for trade (names only) */}
+          {pin.tradeListings?.length > 0 && (
             <Card className="border-border bg-card">
               <CardHeader>
-                <CardTitle className="text-lg text-card-foreground">Purchase Information</CardTitle>
+                <CardTitle className="text-lg text-card-foreground">Available for trade</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {pin.acquisition.source && (
-                  <div>
-                    <span className="font-semibold text-card-foreground">Source: </span>
-                    <span className="text-muted-foreground">{pin.acquisition.source}</span>
+                {pin.tradeListings.map((listing: any) => (
+                  <div key={listing.id}>
+                    <span className="font-semibold text-card-foreground">{listing.user?.name || 'A collector'}</span>
+                    {listing.note && <span className="text-muted-foreground">: {listing.note}</span>}
                   </div>
-                )}
-                {pin.acquisition.pricePaid !== null && pin.acquisition.pricePaid !== undefined && (
-                  <div>
-                    <span className="font-semibold text-card-foreground">Price Paid: </span>
-                    <span className="text-muted-foreground">${Number(pin.acquisition.pricePaid).toFixed(2)}</span>
-                  </div>
-                )}
-                {pin.acquisition.purchaseDate && (
-                  <div>
-                    <span className="font-semibold text-card-foreground">Purchase Date: </span>
-                    <span className="text-muted-foreground">
-                      {new Date(pin.acquisition.purchaseDate).toLocaleDateString()}
-                    </span>
-                  </div>
-                )}
+                ))}
               </CardContent>
             </Card>
           )}

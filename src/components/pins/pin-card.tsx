@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -13,9 +14,11 @@ interface PinCardProps {
     photos: Array<{ url: string; alt?: string | null }>;
     franchise?: { name: string } | null;
   };
+  // Extra badges, e.g. "In your collection" or a quantity
+  badges?: ReactNode;
 }
 
-export function PinCard({ pin }: PinCardProps) {
+export function PinCard({ pin, badges }: PinCardProps) {
   return (
     <Link href={`/pins/${pin.id}`}>
       <Card className="group overflow-hidden border-border bg-card hover:border-magic-gold hover:shadow-xl hover:shadow-primary/10 transition-all duration-300 hover:-translate-y-1">
@@ -54,6 +57,7 @@ export function PinCard({ pin }: PinCardProps) {
                 {pin.franchise.name}
               </Badge>
             )}
+            {badges}
           </div>
         </CardHeader>
       </Card>

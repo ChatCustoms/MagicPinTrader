@@ -1,20 +1,18 @@
 /**
- * PINS API ENDPOINTS
- * ==================
- * This file handles the core pins CRUD operations for authenticated users.
+ * CATALOG PINS API
+ * ================
+ * Pins are the shared catalog. A user's own copy of a pin is a
+ * CollectionItem (see /api/collection).
  *
  * ENDPOINTS:
- * - GET  /api/pins - List pins with filters, search, and pagination
- * - POST /api/pins - Create a new pin (submitted for moderation)
+ * - GET  /api/pins - Search the catalog (filters, pagination); each pin
+ *                    carries `myItems`, the caller's own copies of it
+ * - POST /api/pins - Submit a new catalog pin (PENDING) together with the
+ *                    submitter's collection item
  *
- * AUTHORIZATION:
- * - All endpoints require authentication
- * - Regular users can only see APPROVED pins
- * - Moderators/Admins can see pins in any status
- *
- * MODERATION:
- * - New pins are created with status='PENDING'
- * - They must be approved by a moderator before being visible to regular users
+ * VISIBILITY (src/lib/pin-access.ts):
+ * - Users see approved pins plus their own submissions
+ * - Moderators/Admins see everything
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -22,6 +20,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
+import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
 import { logError } from '@/lib/log';
 
 // ============================================
@@ -90,30 +89,24 @@ export async function GET(req: NextRequest) {
     // BUILD WHERE CLAUSE
     // Dynamically constructs Prisma query based on filters
     // ----------------------------------------
-    const where: any = {};
+    // Conditions are ANDed so the visibility rule and the text search
+    // (both use OR) can't overwrite each other
+    const and: any[] = [visiblePinsWhere(session.user)];
+    const where: any = { AND: and };
 
-    /**
-     * ROLE-BASED STATUS FILTERING
-     * - Moderators/Admins: Can see all pins, optionally filter by status
-     * - Regular Users: Can ONLY see approved pins (enforced)
-     */
-    if (session?.user?.role === 'ADMIN' || session?.user?.role === 'MODERATOR') {
-      // Moderators and admins can see all pins
-      if (searchParams.get('status')) {
-        where.status = searchParams.get('status');
-      }
-    } else {
-      // Regular users only see approved pins
-      where.status = 'APPROVED';
+    // Staff can narrow to one status (e.g. the moderation queue)
+    const statusParam = searchParams.get('status');
+    if (isStaff(session.user) && statusParam && ['PENDING', 'APPROVED', 'REJECTED', 'PENDING_DELETION'].includes(statusParam)) {
+      where.status = statusParam;
     }
 
     // TEXT SEARCH - searches across title, description, and backstamp
     if (filters.search) {
-      where.OR = [
+      and.push({ OR: [
         { title: { contains: filters.search, mode: 'insensitive' } },
         { description: { contains: filters.search, mode: 'insensitive' } },
         { backstampText: { contains: filters.search, mode: 'insensitive' } },
-      ];
+      ] });
     }
 
     // YEAR FILTER
@@ -196,10 +189,10 @@ export async function GET(req: NextRequest) {
         tags: {
           include: { tag: true },     // Include tag details
         },
-        acquisition: true,            // Include acquisition info
-        tradeListings: {
-          where: { userId: session.user.id }, // Only current user's listings
-          take: 1,
+        // Only the caller's own copies, never anyone else's
+        collectionItems: {
+          where: { userId: session.user.id },
+          select: { id: true, kind: true, quantity: true },
         },
       },
     });
@@ -207,13 +200,8 @@ export async function GET(req: NextRequest) {
     // ----------------------------------------
     // RETURN RESPONSE
     // ----------------------------------------
-    // Acquisition details (price paid, where, notes) are private to the owner
-    const visiblePins = pins.map((pin) =>
-      pin.createdById === session.user.id ? pin : { ...pin, acquisition: null }
-    );
-
     return NextResponse.json({
-      pins: visiblePins,
+      pins: pins.map(({ collectionItems, ...pin }) => ({ ...pin, myItems: collectionItems })),
       pagination: {
         page: filters.page,
         limit: filters.limit,
@@ -264,7 +252,8 @@ export async function GET(req: NextRequest) {
  * - characterIds: string[]
  * - tagIds: string[]
  * - photoUrls: string[]
- * - acquisition: object (source, location, date, pricePaid, notes)
+ * - item: the submitter's own copy (kind, quantity, condition, notes,
+ *         source, location, acquiredAt, pricePaid); defaults to one owned copy
  *
  * RESPONSES:
  * - 201: Pin created successfully (pending moderation)
@@ -303,6 +292,9 @@ export async function POST(req: NextRequest) {
     if (data.photoUrls?.some((url) => !isOwnCloudinaryUrl(url, session.user.id))) {
       return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
     }
+    if (data.item?.photoUrl && !isOwnCloudinaryUrl(data.item.photoUrl, session.user.id)) {
+      return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
+    }
 
     // ----------------------------------------
     // DUPLICATE CHECK: UPC/SKU
@@ -316,13 +308,17 @@ export async function POST(req: NextRequest) {
           title: true,
           manufacturer: true,
           status: true,
+          createdById: true,
+          duplicateOfId: true,
         },
       });
       if (existing) {
+        // Name the existing pin only if the caller may see it
+        const { createdById, duplicateOfId, ...shown } = existing;
         return NextResponse.json(
           {
             error: 'Pin with this UPC/SKU already exists',
-            existingPin: existing,
+            ...(canSeePin(existing, session.user) && { existingPin: shown }),
           },
           { status: 409 }
         );
@@ -334,12 +330,13 @@ export async function POST(req: NextRequest) {
     // Warn user if similar pins exist to prevent accidental duplicates
     // This is a soft check - user can proceed if they confirm
     // ----------------------------------------
-    if (data.title && data.manufacturer) {
+    if (data.title && data.manufacturer && !data.confirmNotDuplicate) {
       const similarPins = await prisma.pin.findMany({
         where: {
           AND: [
             { title: { contains: data.title, mode: 'insensitive' } },
             { manufacturer: { contains: data.manufacturer, mode: 'insensitive' } },
+            visiblePinsWhere(session.user), // never reveal others' pending pins
           ],
           status: { in: ['PENDING', 'APPROVED'] }, // Don't show rejected pins
         },
@@ -402,20 +399,25 @@ export async function POST(req: NextRequest) {
     };
 
     // ----------------------------------------
-    // ADD ACQUISITION DATA (if provided)
-    // Nested create for the acquisition record
+    // THE SUBMITTER'S OWN COPY
+    // Created in the same write as the pin, so a submitted pin is always
+    // in its submitter's collection (or wishlist)
     // ----------------------------------------
-    if (data.acquisition) {
-      createData.acquisition = {
-        create: {
-          source: data.acquisition.source || null,
-          location: data.acquisition.location || null,
-          date: data.acquisition.date ? new Date(data.acquisition.date) : null,
-          pricePaid: data.acquisition.pricePaid || null,
-          notes: data.acquisition.notes || null,
-        },
-      };
-    }
+    const item = data.item ?? { kind: 'OWNED' as const, quantity: 1 };
+    createData.collectionItems = {
+      create: {
+        userId: session.user.id,
+        kind: item.kind,
+        quantity: item.quantity,
+        condition: item.condition ?? null,
+        notes: item.notes || null,
+        photoUrl: item.photoUrl || null,
+        source: item.source || null,
+        location: item.location || null,
+        acquiredAt: item.acquiredAt ? new Date(item.acquiredAt) : null,
+        pricePaid: item.pricePaid ?? null,
+      },
+    };
 
     // ----------------------------------------
     // ADD SET RELATIONSHIPS (if provided)
@@ -459,7 +461,7 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     if (data.photoUrls && data.photoUrls.length > 0) {
       createData.photos = {
-        create: data.photoUrls.map(url => ({ url })),
+        create: data.photoUrls.map(url => ({ url, uploadedById: session.user.id })),
       };
     }
 
@@ -482,16 +484,19 @@ export async function POST(req: NextRequest) {
         tags: {
           include: { tag: true },
         },
-        acquisition: true,
+        collectionItems: {
+          where: { userId: session.user.id },
+        },
       },
     });
 
     // ----------------------------------------
     // RETURN SUCCESS RESPONSE
     // ----------------------------------------
+    const { collectionItems, ...created } = pin;
     return NextResponse.json({
-      pin,
-      message: 'Pin submitted for moderation. You will be notified once it is reviewed.',
+      pin: { ...created, myItems: collectionItems },
+      message: 'Pin submitted for moderation and added to your collection.',
     }, { status: 201 });
   } catch (error) {
     logError('Error creating pin', error);

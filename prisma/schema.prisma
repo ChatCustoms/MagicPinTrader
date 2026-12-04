@@ -13,20 +13,24 @@ datasource db {
 
 // User model with role-based access
 model User {
-  id             String         @id @default(cuid())
-  name           String
-  email          String         @unique
-  hashedPassword String
-  profileImage   String?        // Profile picture URL
-  role           UserRole       @default(USER)
-  passwordChangedAt DateTime?   // sessions issued before this are rejected
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id                String    @id @default(cuid())
+  name              String
+  email             String    @unique
+  hashedPassword    String
+  profileImage      String? // Profile picture URL
+  role              UserRole  @default(USER)
+  passwordChangedAt DateTime? // sessions issued before this are rejected
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   // Relations
-  pinsCreated    Pin[]          @relation("CreatedPins")
-  pinsModerated  Pin[]          @relation("ModeratedPins")
-  tradeListings  TradeListing[]
+  pinsCreated     Pin[]            @relation("CreatedPins")
+  pinsModerated   Pin[]            @relation("ModeratedPins")
+  collectionItems CollectionItem[]
+  photosUploaded  Photo[]          @relation("UploadedPhotos")
+  fingerprints    PinFingerprint[] @relation("CreatedFingerprints")
+  reportsFiled    Report[]         @relation("ReportsFiled")
+  reportsResolved Report[]         @relation("ReportsResolved")
 
   @@index([email])
 }
@@ -61,48 +65,52 @@ model RateLimit {
 
 // Main Pin entity
 model Pin {
-  id                String       @id @default(cuid())
-  title             String
-  description       String?      @db.Text
-  releaseDate       DateTime?
-  releaseYear       Int?
-  manufacturer      String?
-  backstampText     String?      @db.Text
-  isLimitedEdition  Boolean      @default(false)
-  editionSize       Int?
-  finish            String?      // e.g., "Enamel", "Metal", "Glitter"
-  colorway          String?
-  dimensions        String?      // e.g., "1.5in x 1in"
-  weight            Float?       // in grams
-  priceOriginal     Float?       // Original retail price
-  upcSku            String?      @unique // For CSV import idempotency
+  id               String    @id @default(cuid())
+  title            String
+  description      String?   @db.Text
+  releaseDate      DateTime?
+  releaseYear      Int?
+  manufacturer     String?
+  backstampText    String?   @db.Text
+  isLimitedEdition Boolean   @default(false)
+  editionSize      Int?
+  finish           String? // e.g., "Enamel", "Metal", "Glitter"
+  colorway         String?
+  dimensions       String? // e.g., "1.5in x 1in"
+  weight           Float? // in grams
+  priceOriginal    Float? // Original retail price
+  upcSku           String?   @unique // For CSV import idempotency
 
   // Moderation fields
-  status            PinStatus    @default(PENDING)
-  moderatedById     String?
-  moderatedAt       DateTime?
-  moderationNotes   String?      @db.Text
+  status          PinStatus @default(PENDING)
+  moderatedById   String?
+  moderatedAt     DateTime?
+  moderationNotes String?   @db.Text
+
+  // Set when a moderator merges this pin into another (see POST /api/pins/[id]/merge)
+  duplicateOfId String?
 
   // Foreign keys
-  acquisitionId     String?      @unique
-  franchiseId       String?
-  createdById       String
+  franchiseId String?
+  createdById String // who submitted it to the catalog (not who owns it)
 
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Relations
-  acquisition       Acquisition? @relation(fields: [acquisitionId], references: [id], onDelete: SetNull)
-  franchise         Franchise?   @relation(fields: [franchiseId], references: [id], onDelete: SetNull)
-  createdBy         User         @relation(fields: [createdById], references: [id], name: "CreatedPins")
-  moderatedBy       User?        @relation(fields: [moderatedById], references: [id], name: "ModeratedPins")
+  franchise   Franchise? @relation(fields: [franchiseId], references: [id], onDelete: SetNull)
+  createdBy   User       @relation(fields: [createdById], references: [id], name: "CreatedPins")
+  moderatedBy User?      @relation(fields: [moderatedById], references: [id], name: "ModeratedPins")
+  duplicateOf Pin?       @relation("Duplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates  Pin[]      @relation("Duplicates")
 
-  photos            Photo[]
-  sets              PinOnSet[]
-  characters        PinOnCharacter[]
-  tags              PinOnTag[]
-  tradeListings     TradeListing[]
-  pricePoints       PricePoint[] // Phase 2: Valuation
+  photos          Photo[]
+  sets            PinOnSet[]
+  characters      PinOnCharacter[]
+  tags            PinOnTag[]
+  collectionItems CollectionItem[]
+  fingerprints    PinFingerprint[]
+  reports         Report[]
 
   @@index([releaseYear])
   @@index([isLimitedEdition])
@@ -112,37 +120,38 @@ model Pin {
   @@index([createdById])
   @@index([status])
   @@index([moderatedById])
+  @@index([duplicateOfId])
 }
 
 enum PinStatus {
   PENDING
   APPROVED
   REJECTED
-  PENDING_DELETION  // Rejected once, awaiting secondary review before deletion
+  PENDING_DELETION // Rejected once, awaiting secondary review before deletion
 }
 
 // Sets (e.g., "Magic Kingdom 50th Anniversary")
 model Set {
-  id        String      @id @default(cuid())
-  name      String      @unique
+  id        String   @id @default(cuid())
+  name      String   @unique
   year      Int?
-  notes     String?     @db.Text
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  notes     String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  pins      PinOnSet[]
+  pins PinOnSet[]
 
   @@index([name])
 }
 
 // Characters (e.g., "Mickey Mouse", "Elsa")
 model Character {
-  id        String           @id @default(cuid())
-  name      String           @unique
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  pins      PinOnCharacter[]
+  pins PinOnCharacter[]
 
   @@index([name])
 }
@@ -154,65 +163,51 @@ model Franchise {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  pins      Pin[]
+  pins Pin[]
 
   @@index([name])
 }
 
 // Tags (flexible categorization)
 model Tag {
-  id        String     @id @default(cuid())
-  name      String     @unique
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  pins      PinOnTag[]
+  pins PinOnTag[]
 
   @@index([name])
 }
 
 // Photos for pins
 model Photo {
-  id        String   @id @default(cuid())
-  url       String   // Cloudinary URL
-  alt       String?
-  pinId     String
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  url          String // Cloudinary URL
+  alt          String?
+  pinId        String
+  uploadedById String?
+  createdAt    DateTime @default(now())
 
-  pin       Pin      @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  pin        Pin   @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  uploadedBy User? @relation("UploadedPhotos", fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([pinId])
-}
-
-// Acquisition details (how/when/where obtained)
-model Acquisition {
-  id         String    @id @default(cuid())
-  source     String?   // e.g., "eBay", "Disney Store", "Trade"
-  location   String?   // e.g., "Magic Kingdom", "Online"
-  date       DateTime?
-  pricePaid  Float?
-  notes      String?   @db.Text
-  createdAt  DateTime  @default(now())
-
-  pin        Pin?
 }
 
 // Trade listings
 model TradeListing {
-  id        String            @id @default(cuid())
-  pinId     String
-  userId    String
-  status    TradeListingStatus @default(LISTED)
-  note      String?           @db.Text
-  createdAt DateTime          @default(now())
-  updatedAt DateTime          @updatedAt
+  id               String             @id @default(cuid())
+  collectionItemId String // the lister's own collection item
+  status           TradeListingStatus @default(LISTED)
+  note             String?            @db.Text
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
-  pin       Pin               @relation(fields: [pinId], references: [id], onDelete: Cascade)
-  user      User              @relation(fields: [userId], references: [id])
+  collectionItem CollectionItem @relation(fields: [collectionItemId], references: [id], onDelete: Cascade)
 
   @@index([status])
-  @@index([pinId])
-  @@index([userId])
+  @@index([collectionItemId])
 }
 
 enum TradeListingStatus {
@@ -221,29 +216,13 @@ enum TradeListingStatus {
   TRADED
 }
 
-// Phase 2: Price points for valuation tracking
-model PricePoint {
-  id        String   @id @default(cuid())
-  pinId     String
-  date      DateTime
-  source    String   // e.g., "eBay", "PinPics", "Trade"
-  amount    Float
-  url       String?
-  notes     String?  @db.Text
-  createdAt DateTime @default(now())
-
-  pin       Pin      @relation(fields: [pinId], references: [id], onDelete: Cascade)
-
-  @@index([pinId, date])
-}
-
 // Join tables for many-to-many relationships
 model PinOnSet {
   pinId String
   setId String
 
-  pin   Pin    @relation(fields: [pinId], references: [id], onDelete: Cascade)
-  set   Set    @relation(fields: [setId], references: [id], onDelete: Cascade)
+  pin Pin @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  set Set @relation(fields: [setId], references: [id], onDelete: Cascade)
 
   @@id([pinId, setId])
   @@index([setId])
@@ -253,8 +232,8 @@ model PinOnCharacter {
   pinId       String
   characterId String
 
-  pin         Pin       @relation(fields: [pinId], references: [id], onDelete: Cascade)
-  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  pin       Pin       @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
 
   @@id([pinId, characterId])
   @@index([characterId])
@@ -264,9 +243,100 @@ model PinOnTag {
   pinId String
   tagId String
 
-  pin   Pin    @relation(fields: [pinId], references: [id], onDelete: Cascade)
-  tag   Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  pin Pin @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  tag Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
   @@id([pinId, tagId])
   @@index([tagId])
+}
+
+// ============================================
+// COLLECTIONS: one user's copy (or wish) of a catalog pin. Private to its owner.
+// ============================================
+model CollectionItem {
+  id         String             @id @default(cuid())
+  userId     String
+  pinId      String
+  kind       CollectionItemKind @default(OWNED)
+  quantity   Int                @default(1) // above 1 = duplicates to trade
+  condition  ItemCondition?
+  notes      String?            @db.Text
+  photoUrl   String? // the owner's own photo of their copy
+  source     String? // where it came from, e.g. "Trade", "Disney Store"
+  location   String? // e.g. "Magic Kingdom"
+  acquiredAt DateTime?
+  pricePaid  Float?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pin           Pin            @relation(fields: [pinId], references: [id], onDelete: Restrict)
+  tradeListings TradeListing[]
+
+  @@unique([userId, pinId, kind])
+  @@index([pinId])
+}
+
+enum CollectionItemKind {
+  OWNED
+  WISHLIST
+}
+
+enum ItemCondition {
+  NEW
+  EXCELLENT
+  GOOD
+  FAIR
+  POOR
+}
+
+// Image embedding of a catalog photo, for photo matching (pgvector).
+// Written and searched with raw SQL: Prisma can't read or write this column.
+model PinFingerprint {
+  id          String                     @id @default(cuid())
+  pinId       String
+  photoId     String? // the catalog photo it was computed from
+  model       String // e.g. "Xenova/clip-vit-base-patch32@q8"
+  embedding   Unsupported("vector(512)")
+  createdById String?
+  createdAt   DateTime                   @default(now())
+
+  pin       Pin   @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("CreatedFingerprints", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([pinId])
+}
+
+// A user flags a catalog pin for moderators.
+model Report {
+  id           String       @id @default(cuid())
+  pinId        String
+  reporterId   String
+  reason       ReportReason
+  details      String?      @db.Text
+  status       ReportStatus @default(OPEN)
+  resolvedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime     @default(now())
+
+  pin        Pin   @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  reporter   User  @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  resolvedBy User? @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@unique([pinId, reporterId])
+  @@index([status])
+}
+
+enum ReportReason {
+  DUPLICATE
+  WRONG_INFO
+  INAPPROPRIATE
+  SPAM
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
 }

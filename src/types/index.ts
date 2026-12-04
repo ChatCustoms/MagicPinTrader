@@ -21,24 +21,10 @@ export type PinWithRelations = Prisma.PinGetPayload<{
         tag: true;
       };
     };
-    acquisition: true;
-    tradeListings: {
-      include: {
-        user: {
-          select: {
-            id: true;
-            name: true;
-            email: true;
-          };
-        };
-      };
-    };
-    pricePoints: true;
     createdBy: {
       select: {
         id: true;
         name: true;
-        email: true;
       };
     };
   };
@@ -64,36 +50,27 @@ export type PinListItem = Prisma.PinGetPayload<{
         tag: true;
       };
     };
-    acquisition: true;
   };
 }>;
 
-// Trade listing with pin and user
-export type TradeListingWithRelations = Prisma.TradeListingGetPayload<{
+// Trade listing as the API returns it: the listing plus its pin and the lister's name
+export type TradeListingWithRelations = Omit<Prisma.TradeListingGetPayload<object>, 'collectionItemId'> & {
+  pin: Prisma.PinGetPayload<{
+    include: {
+      photos: true;
+      franchise: true;
+      sets: { include: { set: true } };
+      characters: { include: { character: true } };
+    };
+  }>;
+  user: { id: string; name: string };
+};
+
+// A user's collection item with its pin (GET /api/collection)
+export type CollectionItemWithPin = Prisma.CollectionItemGetPayload<{
   include: {
-    pin: {
-      include: {
-        photos: true;
-        franchise: true;
-        sets: {
-          include: {
-            set: true;
-          };
-        };
-        characters: {
-          include: {
-            character: true;
-          };
-        };
-      };
-    };
-    user: {
-      select: {
-        id: true;
-        name: true;
-        email: true;
-      };
-    };
+    pin: { include: { photos: true; franchise: true } };
+    tradeListings: true;
   };
 }>;
 

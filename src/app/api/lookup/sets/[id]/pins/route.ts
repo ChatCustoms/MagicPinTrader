@@ -13,6 +13,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
+import { canEditPin, visiblePinsWhere } from '@/lib/pin-access';
 
 const managePinsSchema = z.object({
   pinIds: z.array(z.string()).min(1, 'At least one pin ID is required'),
@@ -35,6 +36,8 @@ export async function GET(
       where: { id },
       include: {
         pins: {
+          // only pins this viewer may see (no one else's pending pins)
+          where: { pin: visiblePinsWhere(session.user) },
           include: {
             pin: {
               include: {
@@ -110,12 +113,21 @@ export async function POST(
       where: {
         id: { in: pinIds },
       },
+      select: { status: true, createdById: true, duplicateOfId: true },
     });
 
     if (pins.length !== pinIds.length) {
       return NextResponse.json(
         { error: 'One or more pins not found' },
         { status: 404 }
+      );
+    }
+
+    // Set membership is catalog data: staff, or the submitter until approval
+    if (pins.some((pin) => !canEditPin(pin, session.user))) {
+      return NextResponse.json(
+        { error: 'Only moderators can change the sets of an approved pin' },
+        { status: 403 }
       );
     }
 
@@ -165,6 +177,17 @@ export async function DELETE(
     const { pinIds } = validated.data;
 
     // Remove pins from set
+    const pins = await prisma.pin.findMany({
+      where: { id: { in: pinIds } },
+      select: { status: true, createdById: true, duplicateOfId: true },
+    });
+    if (pins.some((pin) => !canEditPin(pin, session.user))) {
+      return NextResponse.json(
+        { error: 'Only moderators can change the sets of an approved pin' },
+        { status: 403 }
+      );
+    }
+
     await prisma.pinOnSet.deleteMany({
       where: {
         setId: id,

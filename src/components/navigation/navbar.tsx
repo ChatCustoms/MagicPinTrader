@@ -36,7 +36,7 @@ import {
   LayoutDashboard,
   Pin,
   GitCompare,
-  Upload,
+  BookOpen,
   Layers,
   LogOut,
   User,
@@ -58,10 +58,11 @@ import { cn } from '@/lib/utils';
  */
 const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Pins', href: '/pins', icon: Pin },
+  { name: 'My Collection', href: '/pins', icon: Pin },
+  { name: 'Catalog', href: '/catalog', icon: BookOpen },
   { name: 'Sets', href: '/sets', icon: Layers },
   { name: 'Trade', href: '/trade', icon: GitCompare },
-  { name: 'Import', href: '/import', icon: Upload },
+  // Import is hidden while it is rebuilt for the collection model
 ];
 
 /**

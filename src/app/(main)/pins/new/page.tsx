@@ -36,6 +36,8 @@ export default function NewPinPage() {
   const [suggestions, setSuggestions] = useState<PinSuggestion[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [similarPins, setSimilarPins] = useState<any[]>([]);
+  // Whether the submitter owns this pin or only wants it
+  const [kind, setKind] = useState<'OWNED' | 'WISHLIST'>('OWNED');
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -75,22 +77,15 @@ export default function NewPinPage() {
     }
   };
 
-  const fillFromSuggestion = (pin: PinSuggestion) => {
-    setFormData({
-      title: pin.title,
-      description: '',
-      manufacturer: pin.manufacturer || '',
-      releaseYear: pin.releaseYear?.toString() || '',
-      isLimitedEdition: pin.isLimitedEdition,
-      editionSize: pin.editionSize?.toString() || '',
-    });
-    setSearchQuery(pin.title);
+  // The pin is already in the shared catalog: open it, where it can be
+  // added to the collection, instead of creating a duplicate
+  const openExistingPin = (pin: PinSuggestion) => {
     setShowSuggestions(false);
-    toast.info('Fields auto-filled from existing pin. Please add your acquisition details.');
+    toast.info('That pin is already in the catalog. Add it to your collection from its page.');
+    router.push(`/pins/${pin.id}`);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (confirmNotDuplicate: boolean) => {
     setLoading(true);
     setSimilarPins([]);
 
@@ -103,6 +98,8 @@ export default function NewPinPage() {
         editionSize: formData.editionSize ? parseInt(formData.editionSize) : undefined,
         manufacturer: formData.manufacturer || undefined,
         photoUrls: photos.length > 0 ? photos : undefined,
+        item: { kind },
+        confirmNotDuplicate: confirmNotDuplicate || undefined,
       };
 
       const res = await fetch('/api/pins', {
@@ -136,12 +133,18 @@ export default function NewPinPage() {
       }
 
       toast.success(data.message || 'Pin submitted for moderation!');
-      router.push('/dashboard');
+      // Its page is where the copy's details (condition, price paid...) go
+      router.push(data.pin?.id ? `/pins/${data.pin.id}` : '/pins');
     } catch (error: any) {
       toast.error(error.message || 'Failed to create pin');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submit(false);
   };
 
   return (
@@ -151,12 +154,12 @@ export default function NewPinPage() {
         <Button variant="ghost" asChild className="mb-4 -ml-4">
           <Link href="/pins">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Pins
+            My Collection
           </Link>
         </Button>
         <h1 className="font-heading text-4xl font-bold text-primary">Add New Pin</h1>
         <p className="text-muted-foreground mt-2">
-          Search for existing pins first to avoid duplicates. Your submission will be reviewed by moderators.
+          Search the catalog first: if the pin is already there, add it to your collection from its page. New pins are reviewed by moderators.
         </p>
       </div>
 
@@ -169,7 +172,7 @@ export default function NewPinPage() {
               Similar Pins Found
             </CardTitle>
             <CardDescription>
-              We found pins that might be duplicates. Please review before proceeding.
+              If one of these is your pin, open it and add it to your collection. Lookalikes (glitter, colorway, edition) count as different pins.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -181,16 +184,28 @@ export default function NewPinPage() {
                     {pin.manufacturer} {pin.releaseYear && `• ${pin.releaseYear}`}
                   </p>
                 </div>
-                <Badge>{pin.status}</Badge>
+                <div className="flex items-center gap-2">
+                  {pin.status !== 'APPROVED' && <Badge variant="outline">Pending</Badge>}
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/pins/${pin.id}`}>View</Link>
+                  </Button>
+                </div>
               </div>
             ))}
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <Button
                 variant="outline"
                 onClick={() => setSimilarPins([])}
                 className="flex-1"
               >
                 Go Back
+              </Button>
+              <Button
+                onClick={() => submit(true)}
+                disabled={loading}
+                className="flex-1 bg-secondary text-secondary-foreground hover:bg-accent"
+              >
+                It&apos;s a different pin — add it
               </Button>
             </div>
           </CardContent>
@@ -249,13 +264,13 @@ export default function NewPinPage() {
                 <Card className="absolute z-10 w-full mt-1 max-h-64 overflow-y-auto shadow-lg">
                   <CardContent className="p-2 space-y-1">
                     <p className="text-xs text-muted-foreground px-2 py-1">
-                      Found existing pins - click to auto-fill:
+                      Already in the catalog - click to open it:
                     </p>
                     {suggestions.map((pin) => (
                       <button
                         key={pin.id}
                         type="button"
-                        onClick={() => fillFromSuggestion(pin)}
+                        onClick={() => openExistingPin(pin)}
                         className="w-full text-left p-3 hover:bg-accent rounded-md transition-colors"
                       >
                         <div className="font-semibold">{pin.title}</div>
@@ -358,6 +373,21 @@ export default function NewPinPage() {
               )}
             </div>
 
+            {/* Own it or want it */}
+            <div className="space-y-2">
+              <Label className="text-card-foreground font-semibold">This pin is</Label>
+              <div className="flex gap-4 text-sm">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="kind" checked={kind === 'OWNED'} onChange={() => setKind('OWNED')} />
+                  In my collection
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="kind" checked={kind === 'WISHLIST'} onChange={() => setKind('WISHLIST')} />
+                  On my wishlist
+                </label>
+              </div>
+            </div>
+
             {/* Actions */}
             <div className="flex gap-3 pt-4 border-t border-border">
               <Button
@@ -387,12 +417,11 @@ export default function NewPinPage() {
           <CardTitle className="text-sm text-card-foreground">Need to add more details?</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground space-y-2">
-          <p>You can add additional information after creating the pin:</p>
+          <p>After saving, the pin&apos;s page lets you:</p>
           <ul className="list-disc list-inside space-y-1 ml-2">
-            <li>Characters and franchises</li>
-            <li>Sets and collections</li>
-            <li>Tags and categories</li>
-            <li>Purchase information</li>
+            <li>Add your copy&apos;s details: condition, price paid, where, notes (private to you)</li>
+            <li>Add it to sets, while it is pending review</li>
+            <li>List it for trade, once it is approved</li>
           </ul>
         </CardContent>
       </Card>

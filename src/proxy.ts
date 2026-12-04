@@ -31,6 +31,7 @@ export const config = {
   matcher: [
     '/dashboard/:path*',
     '/pins/:path*',
+    '/catalog/:path*',
     '/sets/:path*',
     '/trade/:path*',
     '/import/:path*',

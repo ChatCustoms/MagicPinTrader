@@ -84,6 +84,14 @@ Cinderella Castle,2020,false,,WDI,Disney Parks,Castle Series,Cinderella,Park Exc
         </p>
       </div>
 
+      {/* The importer is off while it is rebuilt for the collection model */}
+      <Card className="border-amber-400 bg-amber-50">
+        <CardContent className="py-4 text-sm text-amber-900">
+          CSV import is temporarily unavailable while it is rebuilt to add pins straight to your collection.
+          For now, add pins from the <a href="/catalog" className="underline font-medium">catalog</a> or with <a href="/pins/new" className="underline font-medium">Add Pin</a>.
+        </CardContent>
+      </Card>
+
       {/* Instructions */}
       <Card className="border-border bg-card">
         <CardHeader>

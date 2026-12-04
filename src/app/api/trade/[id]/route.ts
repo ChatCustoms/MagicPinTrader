@@ -22,6 +22,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     // Check if listing exists
     const listing = await prisma.tradeListing.findUnique({
       where: { id },
+      select: { collectionItem: { select: { userId: true } } },
     });
 
     if (!listing) {
@@ -32,7 +33,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     }
 
     // Only listing owner can update
-    if (listing.userId !== session.user.id) {
+    if (listing.collectionItem.userId !== session.user.id) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -52,16 +53,17 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
         note: validated.data.note,
       },
       include: {
-        pin: {
-          include: {
-            photos: true,
-            franchise: true,
+        collectionItem: {
+          select: {
+            pin: { include: { photos: true, franchise: true } },
+            user: { select: { id: true, name: true } },
           },
         },
       },
     });
 
-    return NextResponse.json(updated);
+    const { collectionItem, ...rest } = updated;
+    return NextResponse.json({ ...rest, pin: collectionItem.pin, user: collectionItem.user });
   } catch (error) {
     logError('Error updating trade listing', error);
     return NextResponse.json(
@@ -83,6 +85,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
 
     const listing = await prisma.tradeListing.findUnique({
       where: { id },
+      select: { collectionItem: { select: { userId: true } } },
     });
 
     if (!listing) {
@@ -92,7 +95,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       );
     }
 
-    if (listing.userId !== session.user.id) {
+    if (listing.collectionItem.userId !== session.user.id) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

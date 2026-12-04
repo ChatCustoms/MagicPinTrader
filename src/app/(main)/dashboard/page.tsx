@@ -1,21 +1,22 @@
 'use client';
 
-import { usePins, useTradeListings } from '@/lib/api-hooks';
+import { useCollection, useTradeListings } from '@/lib/api-hooks';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Pin, Layers, GitCompare, Sparkles } from 'lucide-react';
+import { Pin, Layers, GitCompare, Sparkles, BookOpen } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
 export default function DashboardPage() {
-  const { data: pinsData, isLoading: pinsLoading } = usePins({ limit: 6 });
-  const { data: statsData } = usePins({ limit: 100 }); // For stats calculation
+  // Everything here is about MY collection (owned pins), not the whole catalog
+  const { data: recentData, isLoading: pinsLoading } = useCollection({ kind: 'OWNED', limit: 6 });
+  const { data: statsData } = useCollection({ kind: 'OWNED', limit: 100 }); // For stats calculation
   const { data: tradeData } = useTradeListings({ status: 'LISTED' });
 
-  const pins = pinsData?.pins || [];
-  const statsPins = statsData?.pins || [];
-  const totalPins = pinsData?.pagination?.total || 0;
+  const pins = (recentData?.items || []).map((item: any) => item.pin);
+  const statsPins = (statsData?.items || []).map((item: any) => item.pin);
+  const totalPins = recentData?.pagination?.total || 0;
   const tradeListings = tradeData || [];
 
   const stats = {
@@ -45,7 +46,7 @@ export default function DashboardPage() {
         <Card className="border-border bg-card hover:border-magic-gold transition-colors">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-card-foreground">
-              Total Pins
+              Pins Owned
             </CardTitle>
             <Pin className="h-5 w-5 text-magic-gold" />
           </CardHeader>
@@ -84,7 +85,7 @@ export default function DashboardPage() {
         <Card className="border-border bg-card hover:border-magic-gold transition-colors">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-card-foreground">
-              Active Trades
+              On the Trade Board
             </CardTitle>
             <GitCompare className="h-5 w-5 text-magic-gold" />
           </CardHeader>
@@ -97,7 +98,7 @@ export default function DashboardPage() {
       {/* Recent Pins */}
       <div>
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-heading text-3xl font-bold text-primary">Recent Pins</h2>
+          <h2 className="font-heading text-3xl font-bold text-primary">Recently Added</h2>
           <Button asChild variant="outline" className="border-primary text-primary hover:bg-primary hover:text-primary-foreground">
             <Link href="/pins">View All</Link>
           </Button>
@@ -123,11 +124,16 @@ export default function DashboardPage() {
               <Pin className="mb-4 h-12 w-12 text-muted-foreground" />
               <p className="mb-2 text-lg font-medium text-card-foreground">No pins yet</p>
               <p className="mb-4 text-sm text-muted-foreground">
-                Start building your collection
+                Find your pins in the catalog, or add a new one
               </p>
-              <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
-                <Link href="/pins/new">Add Your First Pin</Link>
-              </Button>
+              <div className="flex gap-2">
+                <Button asChild variant="outline" className="border-primary text-primary">
+                  <Link href="/catalog">Browse Catalog</Link>
+                </Button>
+                <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
+                  <Link href="/pins/new">Add a Pin</Link>
+                </Button>
+              </div>
             </CardContent>
           </Card>
         ) : (
@@ -183,21 +189,9 @@ export default function DashboardPage() {
             </Link>
           </Button>
           <Button asChild variant="outline" className="h-24 flex-col border-border hover:border-magic-gold hover:bg-card transition-all group">
-            <Link href="/import">
-              <svg
-                className="mb-2 h-6 w-6 text-magic-gold"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                />
-              </svg>
-              <span className="text-card-foreground group-hover:text-primary">Import CSV</span>
+            <Link href="/catalog">
+              <BookOpen className="mb-2 h-6 w-6 text-magic-gold" />
+              <span className="text-card-foreground group-hover:text-primary">Browse Catalog</span>
             </Link>
           </Button>
           <Button asChild variant="outline" className="h-24 flex-col border-border hover:border-magic-gold hover:bg-card transition-all group">

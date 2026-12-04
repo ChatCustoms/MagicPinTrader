@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { z } from 'zod';
+import { canEditPin, canSeePin } from '@/lib/pin-access';
 import { logError } from '@/lib/log';
 
 const MAX_PHOTOS_PER_PIN = 5;
@@ -34,8 +35,12 @@ export async function POST(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    if (existingPin.createdById !== session.user.id && session.user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    if (!canSeePin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+    // Catalog photos follow the pin's edit rule: staff, or the submitter until approval
+    if (!canEditPin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
     }
 
     const parsed = addPhotosSchema.safeParse(body);
@@ -65,6 +70,7 @@ export async function POST(req: NextRequest, context: RouteParams) {
       data: photoUrls.map((url) => ({
         pinId: id,
         url,
+        uploadedById: session.user.id,
       })),
     });
 
@@ -108,8 +114,12 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    if (existingPin.createdById !== session.user.id && session.user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    if (!canSeePin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+    // Catalog photos follow the pin's edit rule: staff, or the submitter until approval
+    if (!canEditPin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
     }
 
     const { photoIds } = body;

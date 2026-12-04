@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
+import { canEditPin, canSeePin } from '@/lib/pin-access';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -34,45 +35,46 @@ export async function GET(req: NextRequest, context: RouteParams) {
         tags: {
           include: { tag: true },
         },
-        acquisition: true,
-        tradeListings: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-              },
-            },
-          },
-        },
-        pricePoints: {
-          orderBy: { date: 'desc' },
-        },
         createdBy: {
           select: {
             id: true,
             name: true,
           },
         },
+        // The caller's own copies only; other users' collections stay private
+        collectionItems: {
+          where: { userId: session.user.id },
+          include: { tradeListings: { where: { status: { in: ['LISTED', 'PENDING'] } } } },
+        },
       },
     });
 
-    if (!pin) {
+    // Pins the caller may not see get the same 404 as missing ones, so
+    // their existence isn't revealed
+    if (!pin || !canSeePin(pin, session.user)) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    const isOwner = pin.createdById === session.user.id;
-    const isStaff =
-      session.user.role === 'MODERATOR' || session.user.role === 'ADMIN';
+    // Open trade listings for this pin: who offers it, never their collection details
+    const listings = await prisma.tradeListing.findMany({
+      where: { status: 'LISTED', collectionItem: { pinId: id } },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        note: true,
+        status: true,
+        createdAt: true,
+        collectionItem: { select: { user: { select: { id: true, name: true } } } },
+      },
+    });
 
-    // Pins that aren't approved are visible only to their creator and staff.
-    // Reply 404 rather than 403 so the existence of the pin isn't revealed.
-    if (pin.status !== 'APPROVED' && !isOwner && !isStaff) {
-      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
-    }
-
-    // Acquisition details (price paid, where, notes) are private to the owner.
-    return NextResponse.json(isOwner ? pin : { ...pin, acquisition: null });
+    const { collectionItems, ...catalog } = pin;
+    return NextResponse.json({
+      ...catalog,
+      myItems: collectionItems,
+      tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: collectionItem.user })),
+      canEdit: canEditPin(pin, session.user),
+    });
   } catch (error) {
     logError('Error fetching pin', error);
     return NextResponse.json(
@@ -102,9 +104,12 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    // Only allow creator or admin to update
-    if (existingPin.createdById !== session.user.id && session.user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    if (!canSeePin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+    // Approved catalog pins are edited by staff only; others report wrong info
+    if (!canEditPin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Only moderators can edit an approved pin' }, { status: 403 });
     }
 
     const validated = updatePinSchema.safeParse(body);
@@ -180,7 +185,6 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
         tags: {
           include: { tag: true },
         },
-        acquisition: true,
       },
     });
 
@@ -213,15 +217,35 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
-    // Only allow creator or admin to delete
-    if (existingPin.createdById !== session.user.id && session.user.role !== 'ADMIN') {
+    if (!canSeePin(existingPin, session.user)) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+
+    // Submitters may withdraw their own pin until it is approved; after that
+    // only admins may delete catalog pins
+    const isSubmitter = existingPin.createdById === session.user.id;
+    const allowed =
+      session.user.role === 'ADMIN' || (isSubmitter && existingPin.status !== 'APPROVED');
+    if (!allowed) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    // Delete pin (cascade will handle related records)
-    await prisma.pin.delete({
-      where: { id },
+    // Never delete other people's collection items along with a catalog pin
+    const othersItems = await prisma.collectionItem.count({
+      where: { pinId: id, userId: { not: session.user.id } },
     });
+    if (othersItems > 0) {
+      return NextResponse.json(
+        { error: 'Other collectors have this pin. Merge it into another pin instead of deleting it.' },
+        { status: 409 }
+      );
+    }
+
+    // The caller's own copies go with it (photos, sets, fingerprints cascade)
+    await prisma.$transaction([
+      prisma.collectionItem.deleteMany({ where: { pinId: id, userId: session.user.id } }),
+      prisma.pin.delete({ where: { id } }),
+    ]);
 
     return NextResponse.json({ message: 'Pin deleted successfully' });
   } catch (error) {
