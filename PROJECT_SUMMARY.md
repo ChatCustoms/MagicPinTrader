@@ -32,12 +32,15 @@ Security work completed in late 2026:
 - CSV import can no longer overwrite other users' pins; capped at 500 rows.
 - No emails, tokens or query arguments in logs or error responses.
 - Sign-in required on app pages, security headers and a Content-Security-Policy, open redirect fixed.
+- Secrets rotated (database password, Cloudinary, Resend, `AUTH_SECRET`).
+- Dependencies updated: next-auth 5.0.0-beta.32 (pinned), resend 6.42, Prisma 6.19.3; unused `next-cloudinary` removed. `npm audit` went from 15 findings (2 critical) to 5 high.
 
 Still open:
 
 - Verify a sending domain in Resend (reset emails currently reach only the account owner), then add email verification at sign-up. Until then, registering with an existing email returns a 409, which reveals that the account exists (rate limited).
-- Rotate the Resend API key and the production `AUTH_SECRET`. An older deployment ran a vulnerable Next.js version and real users have signed up.
-- `npm audit` findings, including next-auth / @auth/core.
+- Remaining `npm audit` findings (5 high), deferred on purpose:
+  - **zod 3 to 4** (memory exhaustion on huge arrays; Vercel's 4.5 MB request limit bounds it to one failed request). Planned as its own small change.
+  - **Prisma 6 to 7** (the vulnerable code is in the Prisma CLI's config loader, which only runs on a developer machine and in the Vercel build, never on user input). Planned alongside the data model change.
 - Theme colors (`magic-*`) don't render; fixing them changes the app's look, so it needs a visual review.
 - Delete Cloudinary files when photos are deleted.
 
