@@ -11,7 +11,10 @@
  *
  * ENVIRONMENT VARIABLES:
  * - RESEND_API_KEY: Your Resend API key
- * - NEXT_PUBLIC_APP_URL: Your app's URL (e.g., https://magicpintrader.com)
+ * - NEXT_PUBLIC_APP_URL: Your app's URL (e.g., https://www.magicpintrader.com)
+ * - EMAIL_FROM: Sender, e.g. "Magic Pin Trader <no-reply@magicpintrader.com>".
+ *   The domain must be verified in Resend. If unset, Resend's test sender is
+ *   used, which only delivers to the Resend account owner.
  */
 
 import { Resend } from 'resend';
@@ -37,9 +40,7 @@ export async function sendPasswordResetEmail(email: string, token: string) {
 
   try {
     const { data, error } = await resend.emails.send({
-      // Use Resend's test address until you verify your domain
-      // Change this to your verified domain email (e.g., noreply@magicpintrader.com)
-      from: 'MagicPinTrader <onboarding@resend.dev>',
+      from: process.env.EMAIL_FROM || 'MagicPinTrader <onboarding@resend.dev>',
       to: email,
       subject: 'Reset Your Password - MagicPinTrader',
       html: `

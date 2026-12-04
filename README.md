@@ -43,6 +43,7 @@ Prisma's CLI reads `.env` only (not `.env.local`). `.env*` is gitignored; never 
 | `DATABASE_URL` | Supabase **session pooler**, port **5432**, no `pgbouncer` params (migrations hang on 6543) | Supabase **transaction pooler**, port **6543**, with `?pgbouncer=true&connection_limit=1` |
 | `AUTH_SECRET` | Any random value: `openssl rand -base64 32` | Its own random value (Secret) |
 | `RESEND_API_KEY` | Needed only to test password reset | Secret |
+| `EMAIL_FROM` | Optional | `Magic Pin Trader <no-reply@magicpintrader.com>` (Config). The domain must be verified in Resend; if unset, Resend's test sender is used, which only delivers to the Resend account owner |
 | `NEXT_PUBLIC_APP_URL` | Leave unset (reset links then point to `http://localhost:3000`) | `https://www.magicpintrader.com` |
 | `CLOUDINARY_CLOUD_NAME` | Needed for photo uploads | Config (not secret) |
 | `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Needed for photo uploads | Secret; never prefix with `NEXT_PUBLIC_` |
@@ -76,7 +77,6 @@ Users are `USER`, `MODERATOR` or `ADMIN`. New pins start as `PENDING` and become
 ## Known gaps
 
 - CSV import: the page sends a file but the API expects JSON rows, so importing from the UI does not work. It is planned to be rebuilt after the data model change below.
-- Password reset emails only reach the Resend account owner until a sending domain is verified in Resend.
 - Deleting a photo does not delete the file from Cloudinary.
 - The `magic-*` theme colors in `globals.css` are defined in a format the browser can't use, so they don't render.
 

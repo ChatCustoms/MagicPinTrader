@@ -37,7 +37,7 @@ Security work completed in late 2026:
 
 Still open:
 
-- Verify a sending domain in Resend (reset emails currently reach only the account owner), then add email verification at sign-up. Until then, registering with an existing email returns a 409, which reveals that the account exists (rate limited).
+- Add email verification at sign-up (the sending domain is now verified in Resend). Until then, registering with an existing email returns a 409, which reveals that the account exists (rate limited).
 - Remaining `npm audit` findings (5 high), deferred on purpose:
   - **zod 3 to 4** (memory exhaustion on huge arrays; Vercel's 4.5 MB request limit bounds it to one failed request). Planned as its own small change.
   - **Prisma 6 to 7** (the vulnerable code is in the Prisma CLI's config loader, which only runs on a developer machine and in the Vercel build, never on user input). Planned alongside the data model change.
