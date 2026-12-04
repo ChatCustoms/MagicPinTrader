@@ -134,7 +134,8 @@ export default function NewPinPage() {
 
       toast.success(data.message || 'Pin submitted for moderation!');
       // Its page is where the copy's details (condition, price paid...) go
-      router.push(data.pin?.id ? `/pins/${data.pin.id}` : '/pins');
+      // With photos, the pin's page prepares them for photo matching on arrival
+      router.push(data.pin?.id ? `/pins/${data.pin.id}${photos.length > 0 ? '?fingerprint=1' : ''}` : '/pins');
     } catch (error: any) {
       toast.error(error.message || 'Failed to create pin');
     } finally {

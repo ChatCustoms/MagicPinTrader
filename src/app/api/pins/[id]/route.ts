@@ -68,12 +68,21 @@ export async function GET(req: NextRequest, context: RouteParams) {
       },
     });
 
+    // Editors see which photos already have a fingerprint (for photo matching)
+    const canEdit = canEditPin(pin, session.user);
+    const fingerprinted = canEdit
+      ? (await prisma.pinFingerprint.findMany({ where: { pinId: id }, select: { photoId: true } }))
+          .map((f) => f.photoId)
+          .filter((v): v is string => !!v)
+      : undefined;
+
     const { collectionItems, ...catalog } = pin;
     return NextResponse.json({
       ...catalog,
       myItems: collectionItems,
       tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: collectionItem.user })),
-      canEdit: canEditPin(pin, session.user),
+      canEdit,
+      ...(fingerprinted && { fingerprintedPhotoIds: fingerprinted }),
     });
   } catch (error) {
     logError('Error fetching pin', error);

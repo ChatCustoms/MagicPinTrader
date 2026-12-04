@@ -32,6 +32,7 @@ export const config = {
     '/dashboard/:path*',
     '/pins/:path*',
     '/catalog/:path*',
+    '/identify/:path*',
     '/sets/:path*',
     '/trade/:path*',
     '/import/:path*',

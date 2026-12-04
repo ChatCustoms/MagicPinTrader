@@ -37,6 +37,7 @@ import {
   Pin,
   GitCompare,
   BookOpen,
+  Camera,
   Layers,
   LogOut,
   User,
@@ -60,6 +61,7 @@ const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
   { name: 'My Collection', href: '/pins', icon: Pin },
   { name: 'Catalog', href: '/catalog', icon: BookOpen },
+  { name: 'Identify', href: '/identify', icon: Camera },
   { name: 'Sets', href: '/sets', icon: Layers },
   { name: 'Trade', href: '/trade', icon: GitCompare },
   // Import is hidden while it is rebuilt for the collection model

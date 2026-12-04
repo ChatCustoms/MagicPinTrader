@@ -131,13 +131,18 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       );
     }
 
-    // Delete photos
-    await prisma.photo.deleteMany({
-      where: {
-        id: { in: photoIds },
-        pinId: id, // Ensure photos belong to this pin
-      },
-    });
+    // Delete photos and their fingerprints, so a deleted photo can't still match
+    await prisma.$transaction([
+      prisma.pinFingerprint.deleteMany({
+        where: { pinId: id, photoId: { in: photoIds } },
+      }),
+      prisma.photo.deleteMany({
+        where: {
+          id: { in: photoIds },
+          pinId: id, // Ensure photos belong to this pin
+        },
+      }),
+    ]);
 
     // Return updated pin with photos
     const pin = await prisma.pin.findUnique({

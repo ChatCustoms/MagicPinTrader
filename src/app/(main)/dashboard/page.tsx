@@ -4,7 +4,7 @@ import { useCollection, useTradeListings } from '@/lib/api-hooks';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Pin, Layers, GitCompare, Sparkles, BookOpen } from 'lucide-react';
+import { Pin, Layers, GitCompare, Sparkles, Camera } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
@@ -189,9 +189,9 @@ export default function DashboardPage() {
             </Link>
           </Button>
           <Button asChild variant="outline" className="h-24 flex-col border-border hover:border-magic-gold hover:bg-card transition-all group">
-            <Link href="/catalog">
-              <BookOpen className="mb-2 h-6 w-6 text-magic-gold" />
-              <span className="text-card-foreground group-hover:text-primary">Browse Catalog</span>
+            <Link href="/identify">
+              <Camera className="mb-2 h-6 w-6 text-magic-gold" />
+              <span className="text-card-foreground group-hover:text-primary">Identify a Pin</span>
             </Link>
           </Button>
           <Button asChild variant="outline" className="h-24 flex-col border-border hover:border-magic-gold hover:bg-card transition-all group">

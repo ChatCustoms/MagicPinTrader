@@ -5,15 +5,19 @@ import type { NextConfig } from "next";
 //   bootstrap scripts without per-request nonces (which would make every page
 //   dynamic); the policy still blocks scripts from any other site.
 // - Images: this site, Cloudinary, and data:/blob: (in-browser previews).
-// - connect-src: our API plus direct photo uploads to Cloudinary.
+// - connect-src: our API, direct photo uploads to Cloudinary, Cloudinary
+//   images (fingerprinting catalog photos), and the photo-matching model's
+//   files on Hugging Face (huggingface.co redirects to a regional *.hf.co CDN).
+// - 'wasm-unsafe-eval': lets the browser compile WebAssembly (the matching
+//   model's runtime, served from this site under /ort/); it does not allow eval().
 // - frame-ancestors 'none': the site can't be embedded (clickjacking).
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://res.cloudinary.com",
   "font-src 'self'",
-  "connect-src 'self' https://api.cloudinary.com",
+  "connect-src 'self' https://api.cloudinary.com https://res.cloudinary.com https://huggingface.co https://*.hf.co",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

@@ -1,7 +1,7 @@
 'use client';
 
 import { use, useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +11,7 @@ import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Spa
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { YourCopyPanel } from '@/components/pins/your-copy-panel';
+import { FingerprintStatus } from '@/components/pins/fingerprint-status';
 
 interface PinDetailProps {
   params: Promise<{
@@ -21,6 +22,8 @@ interface PinDetailProps {
 export default function PinDetailPage({ params }: PinDetailProps) {
   const { id } = use(params);
   const router = useRouter();
+  // ?fingerprint=1: just created with photos, so prepare them for matching now
+  const autoFingerprint = useSearchParams()?.get('fingerprint') === '1';
   const [pin, setPin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
@@ -364,6 +367,16 @@ export default function PinDetailPage({ params }: PinDetailProps) {
               )}
             </div>
           </div>
+
+          {pin.canEdit && (
+            <FingerprintStatus
+              pinId={pin.id}
+              photos={pin.photos || []}
+              fingerprintedPhotoIds={pin.fingerprintedPhotoIds || []}
+              autoStart={autoFingerprint}
+              onDone={loadPin}
+            />
+          )}
 
           <YourCopyPanel
             pinId={pin.id}

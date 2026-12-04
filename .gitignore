@@ -42,3 +42,6 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# ONNX Runtime files copied from node_modules by scripts/copy-ort.mjs
+/public/ort/
