@@ -10,6 +10,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ArrowLeft, Save, User as UserIcon, Mail, Calendar, Upload, X } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 import { useSession } from 'next-auth/react';
 
 export default function ProfilePage() {
@@ -90,33 +91,14 @@ export default function ProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate file type
-    if (!file.type.startsWith('image/')) {
-      toast.error('Please select an image file');
-      return;
-    }
-
-    // Validate file size (max 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('Image must be less than 5MB');
-      return;
-    }
-
     setUploading(true);
 
     try {
-      // Convert to base64
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        setPreviewImage(base64);
-      };
-      reader.onerror = () => {
-        toast.error('Failed to read image');
-      };
-      reader.readAsDataURL(file);
+      // Resized to 1024px JPEG in the browser and uploaded to Cloudinary;
+      // the profile stores only the URL.
+      setPreviewImage(await uploadPhoto(file));
     } catch (error) {
-      toast.error('Failed to upload image');
+      toast.error(error instanceof PhotoUploadError ? error.message : 'Failed to upload image');
     } finally {
       setUploading(false);
       if (fileInputRef.current) {
@@ -252,7 +234,7 @@ export default function ProfilePage() {
                     </Button>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    PNG, JPG, GIF up to 5MB
+                    Resized and saved as JPEG
                   </p>
                 </div>
               </div>

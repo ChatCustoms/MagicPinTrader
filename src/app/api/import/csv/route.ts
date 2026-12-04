@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { csvPinRowSchema } from '@/lib/validations';
+import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 
 interface CsvRow {
   row: number;
@@ -42,6 +43,23 @@ export async function POST(req: NextRequest) {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const validated = csvPinRowSchema.safeParse(row);
+
+      // A photo URL must point at this user's own Cloudinary uploads
+      if (
+        validated.success &&
+        validated.data.photoUrl &&
+        !isOwnCloudinaryUrl(validated.data.photoUrl, session.user.id)
+      ) {
+        validatedRows.push({
+          row: i + 1,
+          data: row,
+          valid: false,
+          errors: ['photoUrl: must be a photo uploaded to this app'],
+        });
+        results.invalid++;
+        results.errors.push(`Row ${i + 1}: photoUrl must be a photo uploaded to this app`);
+        continue;
+      }
 
       if (validated.success) {
         validatedRows.push({

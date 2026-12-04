@@ -4,6 +4,7 @@ import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { X, Upload, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 
 interface ExistingPhoto {
   id: string;
@@ -35,32 +36,21 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
     setUploading(true);
 
     try {
-      // Convert files to base64 data URLs
+      // Resize to 1024px JPEG in the browser and upload straight to
+      // Cloudinary; only the resulting URLs are sent to our API.
       const photoUrls: string[] = [];
-
       for (const file of files) {
-        // Validate file type
-        if (!file.type.startsWith('image/')) {
-          toast.error(`File ${file.name} is not an image`);
-          continue;
+        try {
+          photoUrls.push(await uploadPhoto(file));
+        } catch (error) {
+          toast.error(error instanceof PhotoUploadError ? error.message : `Failed to upload ${file.name}`);
         }
-
-        // Validate file size (max 5MB)
-        if (file.size > 5 * 1024 * 1024) {
-          toast.error(`File ${file.name} is too large. Max size is 5MB`);
-          continue;
-        }
-
-        // Convert to base64
-        const base64 = await fileToBase64(file);
-        photoUrls.push(base64);
       }
 
       if (photoUrls.length === 0) {
         return;
       }
 
-      // Upload photos via API
       const res = await fetch(`/api/pins/${pinId}/photos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -68,7 +58,8 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
       });
 
       if (!res.ok) {
-        throw new Error('Failed to upload photos');
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to save photos');
       }
 
       const updatedPin = await res.json();
@@ -76,7 +67,7 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
       toast.success(`${photoUrls.length} photo(s) uploaded successfully`);
     } catch (error) {
       console.error('Error uploading photos:', error);
-      toast.error('Failed to upload photos');
+      toast.error(error instanceof Error ? error.message : 'Failed to upload photos');
     } finally {
       setUploading(false);
       // Reset input
@@ -84,15 +75,6 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
         fileInputRef.current.value = '';
       }
     }
-  };
-
-  const fileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
   };
 
   const handleDeletePhoto = async (photoId: string) => {
@@ -140,7 +122,8 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
                 type="button"
                 onClick={() => handleDeletePhoto(photo.id)}
                 disabled={deleting === photo.id}
-                className="absolute top-2 right-2 p-1 bg-magic-red text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-magic-red/90 disabled:opacity-50"
+                aria-label="Delete photo"
+                className="absolute top-1.5 right-1.5 p-2 bg-red-600 text-white rounded-full shadow-md ring-2 ring-white hover:bg-red-700 disabled:opacity-50"
               >
                 {deleting === photo.id ? (
                   <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -196,7 +179,7 @@ export function PhotoManager({ pinId, existingPhotos, onPhotosUpdated }: PhotoMa
                 Choose Photos
               </Button>
               <p className="text-xs text-muted-foreground">
-                PNG, JPG, GIF up to 5MB each
+                Photos are resized and saved as JPEG
               </p>
             </div>
           )}

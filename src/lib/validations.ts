@@ -47,7 +47,8 @@ export const createPinSchema = z.object({
   tagIds: z.array(z.string()).optional(),
 
   // Photos
-  photoUrls: z.array(z.string().url()).optional(),
+  // Must be this user's Cloudinary uploads; checked in the route (isOwnCloudinaryUrl)
+  photoUrls: z.array(z.string().max(500)).max(5, 'A pin can have at most 5 photos').optional(),
 });
 
 export const updatePinSchema = createPinSchema.partial();
@@ -126,7 +127,7 @@ export const csvPinRowSchema = z.object({
   sets: z.string().optional(), // comma-separated
   tags: z.string().optional(), // comma-separated
   characters: z.string().optional(), // comma-separated
-  photoUrl: z.string().url().optional(),
+  photoUrl: z.string().max(500).optional(), // checked in the route (isOwnCloudinaryUrl)
 });
 
 // Query parameter schemas

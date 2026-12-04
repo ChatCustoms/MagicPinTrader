@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
+import { z } from 'zod';
+
+const MAX_PHOTOS_PER_PIN = 5;
+const addPhotosSchema = z.object({
+  photoUrls: z.array(z.string().max(500)).min(1).max(MAX_PHOTOS_PER_PIN),
+});
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -30,18 +37,31 @@ export async function POST(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const { photoUrls } = body;
-
-    if (!photoUrls || !Array.isArray(photoUrls) || photoUrls.length === 0) {
+    const parsed = addPhotosSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'photoUrls must be a non-empty array' },
+        { error: 'photoUrls must be a list of 1 to 5 photo URLs' },
+        { status: 400 }
+      );
+    }
+    const { photoUrls } = parsed.data;
+
+    // Photos must be images the uploader put in their own Cloudinary folder
+    if (photoUrls.some((url) => !isOwnCloudinaryUrl(url, session.user.id))) {
+      return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
+    }
+
+    const existingCount = await prisma.photo.count({ where: { pinId: id } });
+    if (existingCount + photoUrls.length > MAX_PHOTOS_PER_PIN) {
+      return NextResponse.json(
+        { error: `A pin can have at most ${MAX_PHOTOS_PER_PIN} photos` },
         { status: 400 }
       );
     }
 
     // Add photos to pin
     await prisma.photo.createMany({
-      data: photoUrls.map((url: string) => ({
+      data: photoUrls.map((url) => ({
         pinId: id,
         url,
       })),

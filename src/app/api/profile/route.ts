@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 
 const updateProfileSchema = z.object({
-  name: z.string().min(1).optional(),
-  profileImage: z.string().optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  // null removes the picture
+  profileImage: z.string().nullable().optional(),
 });
 
 // GET /api/profile - Get current user profile
@@ -61,6 +63,21 @@ export async function PATCH(req: NextRequest) {
     }
 
     const data = validated.data;
+
+    // A new picture must be one this user uploaded to our Cloudinary folder.
+    // Re-sending the current value unchanged is allowed.
+    if (typeof data.profileImage === 'string') {
+      const current = await prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { profileImage: true },
+      });
+      if (
+        data.profileImage !== current?.profileImage &&
+        !isOwnCloudinaryUrl(data.profileImage, session.user.id)
+      ) {
+        return NextResponse.json({ error: 'Invalid profile image' }, { status: 400 });
+      }
+    }
 
     const user = await prisma.user.update({
       where: { id: session.user.id },

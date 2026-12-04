@@ -21,6 +21,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
+import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 
 // ============================================
 // GET /api/pins - List Pins with Filters
@@ -296,6 +297,11 @@ export async function POST(req: NextRequest) {
     }
 
     const data = validated.data;
+
+    // Photos must be images this user uploaded to our Cloudinary folder
+    if (data.photoUrls?.some((url) => !isOwnCloudinaryUrl(url, session.user.id))) {
+      return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
+    }
 
     // ----------------------------------------
     // DUPLICATE CHECK: UPC/SKU

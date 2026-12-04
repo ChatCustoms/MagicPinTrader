@@ -1,37 +1,33 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { generateSignature } from '@/lib/cloudinary';
+import { signUpload } from '@/lib/cloudinary';
+import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
-// POST /api/upload/signature - Generate Cloudinary upload signature
-export async function POST(req: NextRequest) {
+// POST /api/upload/signature
+// Returns signed parameters for one direct browser-to-Cloudinary upload.
+// Everything signed (folder, formats, size cap, timestamp) is chosen here;
+// nothing from the request body is used.
+export async function POST() {
   try {
     const session = await auth();
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { folder = 'pins', timestamp } = body;
+    // 30 uploads per hour per user
+    const limited = await rateLimit('upload-user', session.user.id, 30, 60 * 60);
+    if (!limited.ok) {
+      return tooManyRequests(limited.retryAfterSeconds);
+    }
 
-    const paramsToSign = {
-      timestamp: timestamp || Math.round(new Date().getTime() / 1000),
-      folder,
-    };
+    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_SECRET) {
+      console.error('[UPLOAD] Cloudinary is not configured');
+      return NextResponse.json({ error: 'Uploads are not available right now' }, { status: 503 });
+    }
 
-    const signature = generateSignature(paramsToSign);
-
-    return NextResponse.json({
-      signature,
-      timestamp: paramsToSign.timestamp,
-      cloudName: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-      apiKey: process.env.CLOUDINARY_API_KEY,
-      folder,
-    });
+    return NextResponse.json(signUpload(session.user.id));
   } catch (error) {
-    console.error('Error generating signature:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    console.error('[UPLOAD] Error generating signature:', error instanceof Error ? error.message : 'unknown');
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -2,8 +2,9 @@
 
 import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { X, Upload, Image as ImageIcon } from 'lucide-react';
+import { toast } from 'sonner';
+import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 
 interface PhotoUploadProps {
   photos: string[];
@@ -21,38 +22,26 @@ export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUplo
 
     // Check if adding these files would exceed max photos
     if (photos.length + files.length > maxPhotos) {
-      alert(`You can only upload up to ${maxPhotos} photos`);
+      toast.error(`You can only upload up to ${maxPhotos} photos`);
       return;
     }
 
     setUploading(true);
 
     try {
-      // Convert files to base64 data URLs for preview
-      const newPhotos: string[] = [];
-
+      // Each photo is resized to 1024px JPEG in the browser and uploaded
+      // straight to Cloudinary; only the resulting URL is kept.
+      const uploaded: string[] = [];
       for (const file of files) {
-        // Validate file type
-        if (!file.type.startsWith('image/')) {
-          alert(`File ${file.name} is not an image`);
-          continue;
+        try {
+          uploaded.push(await uploadPhoto(file));
+        } catch (error) {
+          toast.error(error instanceof PhotoUploadError ? error.message : `Failed to upload ${file.name}`);
         }
-
-        // Validate file size (max 5MB)
-        if (file.size > 5 * 1024 * 1024) {
-          alert(`File ${file.name} is too large. Max size is 5MB`);
-          continue;
-        }
-
-        // Convert to base64
-        const base64 = await fileToBase64(file);
-        newPhotos.push(base64);
       }
-
-      onPhotosChange([...photos, ...newPhotos]);
-    } catch (error) {
-      console.error('Error uploading photos:', error);
-      alert('Failed to upload photos');
+      if (uploaded.length > 0) {
+        onPhotosChange([...photos, ...uploaded]);
+      }
     } finally {
       setUploading(false);
       // Reset input
@@ -60,15 +49,6 @@ export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUplo
         fileInputRef.current.value = '';
       }
     }
-  };
-
-  const fileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
   };
 
   const removePhoto = (index: number) => {
@@ -90,7 +70,8 @@ export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUplo
               <button
                 type="button"
                 onClick={() => removePhoto(index)}
-                className="absolute top-2 right-2 p-1 bg-magic-red text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-magic-red/90"
+                aria-label="Delete photo"
+                className="absolute top-1.5 right-1.5 p-2 bg-red-600 text-white rounded-full shadow-md ring-2 ring-white hover:bg-red-700"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -144,7 +125,7 @@ export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUplo
                 Choose Photos
               </Button>
               <p className="text-xs text-muted-foreground">
-                PNG, JPG, GIF up to 5MB each
+                Photos are resized and saved as JPEG
               </p>
             </div>
           )}
