@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
+import { isUnnamedPin } from '@/lib/unnamed-pin';
 
 const moderatePinSchema = z.object({
   pinId: z.string(),
@@ -55,6 +56,14 @@ export async function POST(req: NextRequest) {
 
     if (!pin) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+
+    // Pins added without a name stay out of the catalog until named
+    if (action === 'APPROVE' && isUnnamedPin(pin.title)) {
+      return NextResponse.json(
+        { error: 'Give this pin a name (Edit) before approving it' },
+        { status: 400 }
+      );
     }
 
     // Update pin status

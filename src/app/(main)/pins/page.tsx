@@ -7,6 +7,7 @@ import { PinCard } from '@/components/pins/pin-card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { isUnnamedPin } from '@/lib/unnamed-pin';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Plus, Pin, Search } from 'lucide-react';
 
@@ -139,6 +140,9 @@ export default function MyCollectionPage() {
                     )}
                     {item.pin.status !== 'APPROVED' && (
                       <Badge variant="outline" className="text-xs">Pending review</Badge>
+                    )}
+                    {isUnnamedPin(item.pin.title) && (
+                      <Badge className="bg-amber-500 text-white text-xs">Needs a name</Badge>
                     )}
                   </>
                 }

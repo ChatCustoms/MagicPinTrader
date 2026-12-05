@@ -15,7 +15,7 @@ export async function POST() {
     }
 
     // 30 uploads per hour per user
-    const limited = await rateLimit('upload-user', session.user.id, 30, 60 * 60);
+    const limited = await rateLimit('upload-user', session.user.id, 60, 60 * 60);
     if (!limited.ok) {
       return tooManyRequests(limited.retryAfterSeconds);
     }

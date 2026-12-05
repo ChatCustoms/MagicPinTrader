@@ -22,6 +22,7 @@ import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
 import { logError } from '@/lib/log';
+import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
 // ============================================
 // GET /api/pins - List Pins with Filters
@@ -271,6 +272,12 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // At most 60 new pins an hour per user (a full "Add many" batch is 20)
+    const limited = await rateLimit('create-pin-user', session.user.id, 60, 60 * 60);
+    if (!limited.ok) {
+      return tooManyRequests(limited.retryAfterSeconds);
     }
 
     // ----------------------------------------

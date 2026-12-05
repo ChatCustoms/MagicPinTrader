@@ -38,6 +38,7 @@ import {
   GitCompare,
   BookOpen,
   Camera,
+  Images,
   Layers,
   LogOut,
   User,
@@ -64,7 +65,7 @@ const navigation = [
   { name: 'Identify', href: '/identify', icon: Camera },
   { name: 'Sets', href: '/sets', icon: Layers },
   { name: 'Trade', href: '/trade', icon: GitCompare },
-  // Import is hidden while it is rebuilt for the collection model
+  { name: 'Add many', href: '/import', icon: Images },
 ];
 
 /**
