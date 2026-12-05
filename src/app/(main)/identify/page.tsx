@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Camera, Images, Pin as PinIcon, Plus, Heart } from 'lucide-react';
 import { fingerprint, loadMatcher } from '@/lib/clip';
 import { FINGERPRINT_MODEL } from '@/lib/fingerprint';
+import { setPendingPhoto } from '@/lib/pending-photo';
 
 // Identify a pin: photograph it, see the closest catalog pins, confirm.
 // The photo is analysed on this device and is not uploaded or stored.
@@ -35,6 +37,8 @@ export default function IdentifyPage() {
   const libraryRef = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<Stage>('idle');
   const [download, setDownload] = useState<number | null>(null);
+  const router = useRouter();
+  const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [busyPin, setBusyPin] = useState<string | null>(null);
@@ -46,6 +50,7 @@ export default function IdentifyPage() {
       return;
     }
     if (preview) URL.revokeObjectURL(preview);
+    setPhoto(file);
     setPreview(URL.createObjectURL(file));
     setMatches([]);
     setDownload(null);
@@ -215,9 +220,16 @@ export default function IdentifyPage() {
 
           <Card className="border-dashed border-border bg-card">
             <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-              <span className="text-muted-foreground">None of these? Lookalikes (glitter, colorway, edition) count as different pins.</span>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/pins/new"><Plus className="mr-1 h-4 w-4" /> Add a new pin</Link>
+              <span className="text-muted-foreground">
+                None of these? Lookalikes (glitter, colorway, edition) count as different pins.
+                Adding it uses your photo as the pin&apos;s first photo.
+              </span>
+              <Button size="sm" variant="outline"
+                onClick={() => {
+                  setPendingPhoto(photo);
+                  router.push('/pins/new');
+                }}>
+                <Plus className="mr-1 h-4 w-4" /> Add a new pin
               </Button>
             </CardContent>
           </Card>

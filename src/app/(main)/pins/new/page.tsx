@@ -11,6 +11,8 @@ import { ArrowLeft, Save, Sparkles, Image as ImageIcon, Search, AlertCircle } fr
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { PhotoUpload } from '@/components/pins/photo-upload';
+import { takePendingPhoto } from '@/lib/pending-photo';
+import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 
 interface PinSuggestion {
   id: string;
@@ -31,6 +33,20 @@ export default function NewPinPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
+  const [addingIdentifyPhoto, setAddingIdentifyPhoto] = useState(false);
+
+  // Coming from "Add a new pin" on /identify: add the photo taken there
+  useEffect(() => {
+    const file = takePendingPhoto();
+    if (!file) return;
+    setAddingIdentifyPhoto(true);
+    uploadPhoto(file)
+      .then((url) => setPhotos((current) => [url, ...current].slice(0, 5)))
+      .catch((error) =>
+        toast.error(error instanceof PhotoUploadError ? error.message : 'Could not add your photo. Add it again below.')
+      )
+      .finally(() => setAddingIdentifyPhoto(false));
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [suggestions, setSuggestions] = useState<PinSuggestion[]>([]);
@@ -230,7 +246,7 @@ export default function NewPinPage() {
                 <ImageIcon className="h-4 w-4 text-magic-gold" />
                 Pin Photos
               </Label>
-              <PhotoUpload photos={photos} onPhotosChange={setPhotos} />
+              <PhotoUpload photos={photos} onPhotosChange={setPhotos} busy={addingIdentifyPhoto} />
             </div>
 
             {/* Title with Autocomplete */}

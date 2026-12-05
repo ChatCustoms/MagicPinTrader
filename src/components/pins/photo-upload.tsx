@@ -10,9 +10,10 @@ interface PhotoUploadProps {
   photos: string[];
   onPhotosChange: (photos: string[]) => void;
   maxPhotos?: number;
+  busy?: boolean; // a photo is being added from elsewhere
 }
 
-export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUploadProps) {
+export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5, busy = false }: PhotoUploadProps) {
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -97,7 +98,7 @@ export function PhotoUpload({ photos, onPhotosChange, maxPhotos = 5 }: PhotoUplo
             className="hidden"
           />
 
-          {uploading ? (
+          {uploading || busy ? (
             <div className="space-y-4">
               <div className="animate-spin mx-auto h-12 w-12 border-4 border-primary border-t-transparent rounded-full"></div>
               <p className="text-sm text-muted-foreground">Uploading photos...</p>
