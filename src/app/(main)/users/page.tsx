@@ -28,6 +28,7 @@ import { useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { ConfirmDeleteDialog } from '@/components/account/confirm-delete-dialog';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -70,6 +71,7 @@ export default function UsersPage() {
    * - updatingUserId: Tracks which user is currently being updated (for loading state)
    */
   const [users, setUsers] = useState<User[]>([]);
+  const [deleting, setDeleting] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
 
@@ -326,6 +328,7 @@ export default function UsersPage() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       {/* Don't allow admins to change their own role */}
                       {user.id !== session?.user?.id ? (
+                        <div className="flex items-center gap-2">
                         <select
                           value={user.role}
                           onChange={(e) => updateUserRole(user.id, e.target.value as any)}
@@ -336,6 +339,14 @@ export default function UsersPage() {
                           <option value="MODERATOR">Moderator</option>
                           <option value="ADMIN">Admin</option>
                         </select>
+                        <button
+                          type="button"
+                          onClick={() => setDeleting(user)}
+                          className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                        >
+                          Delete
+                        </button>
+                        </div>
                       ) : (
                         /* Show "(You)" for current user to explain why dropdown is hidden */
                         <span className="text-muted-foreground text-xs">(You)</span>
@@ -362,6 +373,37 @@ export default function UsersPage() {
       <div className="mt-4 md:mt-6 text-sm text-muted-foreground px-2 md:px-0">
         <p>Total users: {users.length}</p>
       </div>
+
+      {/* Delete a user (admin only): confirm by typing their email */}
+      {deleting && (
+        <ConfirmDeleteDialog
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title={`Delete ${deleting.name}?`}
+          description={
+            <>
+              <p>This cannot be undone. Their collection, wishlist and trade listings are deleted.
+                Their pending pins nobody else owns are deleted too.</p>
+              <p>Catalog pins they submitted stay, with you as the submitter.</p>
+            </>
+          }
+          inputLabel={`Type their email (${deleting.email}) to confirm`}
+          inputType="email"
+          mustMatch={deleting.email}
+          onConfirm={async (confirmEmail) => {
+            const res = await fetch(`/api/users/${deleting.id}`, {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ confirmEmail }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not delete the user');
+            toast.success(`${deleting.name} was deleted`);
+            setUsers((us) => us.filter((u) => u.id !== deleting.id));
+            setDeleting(null);
+          }}
+        />
+      )}
     </div>
   );
 }

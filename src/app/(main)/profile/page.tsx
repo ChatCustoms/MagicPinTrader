@@ -11,7 +11,8 @@ import { ArrowLeft, Save, User as UserIcon, Mail, Calendar, Upload, X } from 'lu
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
-import { useSession } from 'next-auth/react';
+import { useSession, signOut } from 'next-auth/react';
+import { ConfirmDeleteDialog } from '@/components/account/confirm-delete-dialog';
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -20,6 +21,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [profileData, setProfileData] = useState({
     name: '',
     email: '',
@@ -318,6 +320,51 @@ export default function ProfilePage() {
           </CardContent>
         </Card>
       </form>
+
+      {/* Delete your own account */}
+      <Card className="border-red-300 bg-card">
+        <CardHeader>
+          <CardTitle className="text-lg">Delete account</CardTitle>
+          <CardDescription>
+            Permanently deletes your account, collection, wishlist and trade listings.
+            Catalog pins you submitted stay in the catalog.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button type="button" onClick={() => setDeleteOpen(true)}
+            className="bg-red-600 text-white hover:bg-red-700 w-full sm:w-auto">
+            Delete my account
+          </Button>
+        </CardContent>
+      </Card>
+
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="Delete your account?"
+        description={
+          <>
+            <p>This cannot be undone. Your collection, wishlist and trade listings are deleted,
+              along with your pending pins that nobody else owns.</p>
+            <p>Catalog pins you submitted stay in the catalog.</p>
+          </>
+        }
+        inputLabel="Enter your password to confirm"
+        inputType="password"
+        onConfirm={async (password) => {
+          const res = await fetch('/api/profile', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 429) throw new Error('Too many attempts. Try again later.');
+          if (!res.ok) throw new Error(data.error || 'Could not delete your account');
+          await signOut({ redirect: false });
+          toast.success('Your account has been deleted');
+          window.location.href = '/';
+        }}
+      />
     </div>
   );
 }

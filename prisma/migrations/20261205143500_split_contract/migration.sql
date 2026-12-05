@@ -1,6 +1,4 @@
 -- Pin / CollectionItem split, step 2 of 2 (contract).
--- NOT a migration yet: move it into prisma/migrations/<timestamp>_split_contract/migration.sql
--- only after the new code is live and checked (see the migration plan doc).
 
 -- Safety check: stop, changing nothing, if dropping the old columns would lose data
 -- that step 1 has not copied (e.g. written by the old app version in between).
