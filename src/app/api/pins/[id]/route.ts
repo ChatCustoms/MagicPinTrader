@@ -3,7 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
-import { canEditPin, canSeePin } from '@/lib/pin-access';
+import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -49,6 +49,19 @@ export async function GET(req: NextRequest, context: RouteParams) {
       },
     });
 
+    // A pin merged into another: send the caller to the kept pin, if they
+    // may see it (staff included: the duplicate is kept only as a record)
+    if (pin?.duplicateOfId) {
+      const kept = await prisma.pin.findUnique({
+        where: { id: pin.duplicateOfId },
+        select: { id: true, title: true, status: true, createdById: true, duplicateOfId: true },
+      });
+      if (kept && canSeePin(kept, session.user)) {
+        return NextResponse.json({ mergedInto: { id: kept.id, title: kept.title } });
+      }
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+
     // Pins the caller may not see get the same 404 as missing ones, so
     // their existence isn't revealed
     if (!pin || !canSeePin(pin, session.user)) {
@@ -76,12 +89,20 @@ export async function GET(req: NextRequest, context: RouteParams) {
           .filter((v): v is string => !!v)
       : undefined;
 
+    // The caller's own report on this pin, if any
+    const myReport = await prisma.report.findUnique({
+      where: { pinId_reporterId: { pinId: id, reporterId: session.user.id } },
+      select: { reason: true, details: true, status: true, createdAt: true },
+    });
+
     const { collectionItems, ...catalog } = pin;
     return NextResponse.json({
       ...catalog,
       myItems: collectionItems,
       tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: collectionItem.user })),
       canEdit,
+      isStaff: isStaff(session.user),
+      myReport,
       ...(fingerprinted && { fingerprintedPhotoIds: fingerprinted }),
     });
   } catch (error) {

@@ -36,8 +36,10 @@ export function canEditPin(pin: CatalogPin, viewer: Viewer): boolean {
 }
 
 // Prisma `where` for the pins a viewer may see in lists and searches
+// Pins merged into another are left out for everyone, staff included: they
+// are kept only as a record, and their page forwards to the kept pin.
 export function visiblePinsWhere(viewer: Viewer) {
-  if (isStaff(viewer)) return {};
+  if (isStaff(viewer)) return { duplicateOfId: null };
   return {
     duplicateOfId: null,
     OR: [{ status: 'APPROVED' as const }, { createdById: viewer.id }],

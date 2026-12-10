@@ -7,11 +7,13 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers, Merge } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { YourCopyPanel } from '@/components/pins/your-copy-panel';
 import { FingerprintStatus } from '@/components/pins/fingerprint-status';
+import { ReportPinDialog } from '@/components/pins/report-pin-dialog';
+import { MergePinDialog } from '@/components/pins/merge-pin-dialog';
 
 interface PinDetailProps {
   params: Promise<{
@@ -31,6 +33,7 @@ export default function PinDetailPage({ params }: PinDetailProps) {
   const [availableSets, setAvailableSets] = useState<any[]>([]);
   const [selectedSets, setSelectedSets] = useState<Set<string>>(new Set());
   const [addingToSets, setAddingToSets] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
 
   // Loads the catalog pin plus the caller's own copy of it (myItems)
   const loadPin = useCallback(async () => {
@@ -40,6 +43,13 @@ export default function PinDetailPage({ params }: PinDetailProps) {
         throw new Error('Pin not found');
       }
       const data = await res.json();
+
+      // Merged into another pin: go there instead
+      if (data.mergedInto) {
+        toast.info(`This pin was merged into “${data.mergedInto.title}”`);
+        router.replace(`/pins/${data.mergedInto.id}`);
+        return;
+      }
 
       // Transform nested API response to match expected structure
       setPin({
@@ -377,6 +387,21 @@ export default function PinDetailPage({ params }: PinDetailProps) {
               onDone={loadPin}
             />
           )}
+
+          {/* Report (everyone) and merge (staff) */}
+          <div className="flex flex-wrap items-start gap-2">
+            <ReportPinDialog pinId={pin.id} myReport={pin.myReport} onReported={loadPin} />
+            {pin.isStaff && (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={() => setMergeOpen(true)}>
+                  <Merge className="mr-1.5 h-4 w-4" /> Merge into another pin
+                </Button>
+                <MergePinDialog open={mergeOpen} onOpenChange={setMergeOpen}
+                  pin={{ id: pin.id, title: pin.title }}
+                  onMerged={(keep) => router.replace(`/pins/${keep.id}`)} />
+              </>
+            )}
+          </div>
 
           <YourCopyPanel
             pinId={pin.id}

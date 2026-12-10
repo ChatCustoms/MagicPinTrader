@@ -33,8 +33,9 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ReportsQueue } from '@/components/moderation/reports-queue';
 import { toast } from 'sonner';
-import { CheckCircle, XCircle, Clock, User, Calendar } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, User, Calendar, Flag } from 'lucide-react';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -91,7 +92,7 @@ export default function ModerationPage() {
    */
   const [pins, setPins] = useState<Pin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports'>('pending');
   const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
   const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
 
@@ -136,7 +137,7 @@ export default function ModerationPage() {
     if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') return;
 
     // Fetch pins for the active tab (convert to uppercase for API)
-    fetchPins(activeTab.toUpperCase());
+    if (activeTab !== 'reports') fetchPins(activeTab.toUpperCase());
   }, [activeTab, session, status]);
 
   /**
@@ -331,11 +332,23 @@ export default function ModerationPage() {
             <XCircle className="h-4 w-4" />
             Rejected
           </TabsTrigger>
+          {/* REPORTS TAB - Pins users reported */}
+          <TabsTrigger value="reports" className="flex items-center gap-2">
+            <Flag className="h-4 w-4" />
+            Reports
+          </TabsTrigger>
         </TabsList>
+
+        {activeTab === 'reports' && (
+          <TabsContent value="reports" className="mt-6">
+            <ReportsQueue />
+          </TabsContent>
+        )}
 
         {/* ==========================================
             TAB CONTENT - Pin Cards
             ========================================== */}
+        {activeTab !== 'reports' && (
         <TabsContent value={activeTab} className="space-y-4 mt-6">
 
           {/* EMPTY STATE - No pins in this queue */}
@@ -613,6 +626,7 @@ export default function ModerationPage() {
             ))
           )}
         </TabsContent>
+        )}
       </Tabs>
     </div>
   );

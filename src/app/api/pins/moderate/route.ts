@@ -154,6 +154,7 @@ export async function GET(req: NextRequest) {
       prisma.pin.findMany({
         where: {
           status,
+          duplicateOfId: null, // merged pins are only a record
         },
         include: {
           photos: true,
@@ -196,6 +197,7 @@ export async function GET(req: NextRequest) {
       prisma.pin.count({
         where: {
           status,
+          duplicateOfId: null, // merged pins are only a record
         },
       }),
     ]);
