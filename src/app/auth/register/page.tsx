@@ -1,19 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { signIn } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Pin } from 'lucide-react';
+import { Pin, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
+  // Set once the form is sent: the address that should get the link
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -47,32 +46,47 @@ export default function RegisterPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
+      if (response.status === 429) {
+        toast.error('Too many sign-ups from this network. Please try again later.');
+        return;
+      }
       if (!response.ok) {
         toast.error(data.error || 'Registration failed');
         return;
       }
 
-      toast.success('Account created successfully!');
-
-      // Auto sign in
-      const result = await signIn('credentials', {
-        email: formData.email,
-        password: formData.password,
-        redirect: false,
-      });
-
-      if (result?.ok) {
-        router.push('/dashboard');
-        router.refresh();
-      }
-    } catch (error) {
+      setSentTo(formData.email.trim());
+    } catch {
       toast.error('An error occurred. Please try again.');
     } finally {
       setIsLoading(false);
     }
   };
+
+  if (sentTo) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <Card className="w-full max-w-md">
+          <CardHeader className="space-y-1 text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
+              <Mail className="h-6 w-6 text-primary" />
+            </div>
+            <CardTitle className="text-2xl font-bold">Check your email</CardTitle>
+            <CardDescription>
+              We&apos;ve sent a link to <strong>{sentTo}</strong>. Click it within 24 hours to finish creating
+              your account, then sign in.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-center text-sm text-muted-foreground">
+            <p>Nothing arrived after a few minutes? Check your spam folder, or try signing in: it offers to send a new link.</p>
+            <Link href="/auth/signin" className="font-medium text-primary hover:underline">Go to sign in</Link>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">

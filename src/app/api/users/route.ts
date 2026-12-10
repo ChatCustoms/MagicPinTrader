@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
         email: true,
         role: true,
         profileImage: true,
+        emailVerifiedAt: true,
         createdAt: true,
         updatedAt: true,
         _count: {

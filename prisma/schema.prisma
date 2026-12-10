@@ -20,17 +20,19 @@ model User {
   profileImage      String? // Profile picture URL
   role              UserRole  @default(USER)
   passwordChangedAt DateTime? // sessions issued before this are rejected
+  emailVerifiedAt   DateTime? // null until the sign-up link is clicked; can't sign in before
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   // Relations
-  pinsCreated     Pin[]            @relation("CreatedPins")
-  pinsModerated   Pin[]            @relation("ModeratedPins")
-  collectionItems CollectionItem[]
-  photosUploaded  Photo[]          @relation("UploadedPhotos")
-  fingerprints    PinFingerprint[] @relation("CreatedFingerprints")
-  reportsFiled    Report[]         @relation("ReportsFiled")
-  reportsResolved Report[]         @relation("ReportsResolved")
+  pinsCreated        Pin[]                    @relation("CreatedPins")
+  pinsModerated      Pin[]                    @relation("ModeratedPins")
+  collectionItems    CollectionItem[]
+  photosUploaded     Photo[]                  @relation("UploadedPhotos")
+  fingerprints       PinFingerprint[]         @relation("CreatedFingerprints")
+  reportsFiled       Report[]                 @relation("ReportsFiled")
+  reportsResolved    Report[]                 @relation("ReportsResolved")
+  verificationTokens EmailVerificationToken[]
 
   @@index([email])
 }
@@ -339,4 +341,18 @@ enum ReportStatus {
   OPEN
   RESOLVED
   DISMISSED
+}
+
+// Sign-up confirmation links. Only a SHA-256 hash of the token is stored;
+// the raw token exists only in the email. Valid for 24 hours.
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

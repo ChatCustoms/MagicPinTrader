@@ -45,6 +45,7 @@ type User = {
   email: string;
   role: 'USER' | 'MODERATOR' | 'ADMIN';
   profileImage: string | null;
+  emailVerifiedAt: string | null; // null: sign-up email not confirmed yet
   createdAt: string;
   updatedAt: string;
   _count: {
@@ -303,6 +304,11 @@ export default function UsersPage() {
                       {/* Name */}
                       <div className="ml-4">
                         <div className="text-sm font-medium">{user.name}</div>
+                        {!user.emailVerifiedAt && (
+                          <span className="mt-0.5 inline-flex rounded-full bg-amber-100 px-2 text-xs font-semibold leading-5 text-amber-800">
+                            Unverified
+                          </span>
+                        )}
                       </div>
                     </div>
                   </td>

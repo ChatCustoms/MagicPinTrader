@@ -11,6 +11,12 @@ class RateLimitedSignin extends CredentialsSignin {
   code = 'rate_limited';
 }
 
+// Right password, but the sign-up email hasn't been confirmed yet. Only
+// thrown after the password checks out, so it reveals nothing to others.
+class UnverifiedSignin extends CredentialsSignin {
+  code = 'email_unverified';
+}
+
 // The session lives in a cookie, so it can only carry a short image URL.
 // Profile images saved as base64 data URLs (megabytes) would make the
 // sign-in response too large for the browser, so they are left out.
@@ -59,6 +65,10 @@ export const authConfig: NextAuthConfig = {
 
         if (!isValidPassword) {
           return null;
+        }
+
+        if (!user.emailVerifiedAt) {
+          throw new UnverifiedSignin();
         }
 
         return {

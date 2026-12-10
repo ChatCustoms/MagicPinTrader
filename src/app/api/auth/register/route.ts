@@ -21,18 +21,22 @@
  * }
  *
  * RESPONSES:
- * - 201: User created successfully
+ * - 200: "Check your email" (always, whether or not the email is registered)
  * - 400: Validation failed (invalid input)
- * - 409: Email already exists
+ * - 429: Too many sign-ups from this network
  * - 500: Internal server error
+ *
+ * New accounts can't sign in until the emailed link is clicked
+ * (src/lib/email-verification.ts).
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { hash } from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { registerSchema } from '@/lib/validations';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { logError } from '@/lib/log';
+import { sendAlreadyRegistered, sendNewVerificationLink } from '@/lib/email-verification';
 
 // ============================================
 // POST HANDLER - Create New User
@@ -71,56 +75,39 @@ export async function POST(req: NextRequest) {
     const { name, email, password } = validated.data;
 
     // ----------------------------------------
-    // STEP 3: Check for Existing User
-    // Emails must be unique in the system
+    // STEP 3: Create or refresh the account, then email the address
+    // The reply is the same whether or not the email is registered, and the
+    // emails go out after the reply, so neither the answer nor its timing
+    // reveals who has an account.
     // ----------------------------------------
-    const existingUser = await prisma.user.findUnique({
+    const hashedPassword = await hash(password, 12); // always, for even timing
+    const existing = await prisma.user.findUnique({
       where: { email },
+      select: { id: true, emailVerifiedAt: true },
     });
 
-    if (existingUser) {
-      // User with this email already exists - return conflict error
-      return NextResponse.json(
-        { error: 'User with this email already exists' },
-        { status: 409 }
-      );
+    if (existing?.emailVerifiedAt) {
+      // A confirmed account: change nothing, tell its owner
+      after(() => sendAlreadyRegistered(email));
+    } else {
+      // New, or registered but never confirmed (which proves nothing, so the
+      // newest sign-up wins: nobody can hold an address they don't own)
+      const user = existing
+        ? await prisma.user.update({
+            where: { id: existing.id },
+            data: { name, hashedPassword, passwordChangedAt: new Date() },
+            select: { id: true },
+          })
+        : await prisma.user.create({
+            data: { name, email, hashedPassword, role: 'USER' },
+            select: { id: true },
+          });
+      after(() => sendNewVerificationLink(user.id, email));
     }
 
-    // ----------------------------------------
-    // STEP 4: Hash Password
-    // Uses bcrypt with 12 rounds for security
-    // NEVER store plain-text passwords!
-    // ----------------------------------------
-    const hashedPassword = await hash(password, 12);
-
-    // ----------------------------------------
-    // STEP 5: Create User in Database
-    // New users start with 'USER' role by default
-    // Password is stored as hashed value
-    // ----------------------------------------
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        hashedPassword, // Hashed password, not plain text
-        role: 'USER',   // Default role for new registrations
-      },
-      // Only select safe fields to return (exclude password hash)
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        createdAt: true,
-      },
-    });
-
-    // ----------------------------------------
-    // STEP 6: Return Success Response
-    // ----------------------------------------
     return NextResponse.json(
-      { message: 'User created successfully', user },
-      { status: 201 }
+      { message: 'Check your email to finish signing up.' },
+      { status: 200 }
     );
   } catch (error) {
     // Log the error type and message only; the client gets a generic reply

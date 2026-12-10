@@ -126,7 +126,8 @@ export async function POST(req: NextRequest) {
     await prisma.user.update({
       where: { id: user.id },
       // passwordChangedAt signs out every session issued before this moment
-      data: { hashedPassword, passwordChangedAt: new Date() },
+      // Getting the reset email proves the address, so it counts as confirmed
+      data: { hashedPassword, passwordChangedAt: new Date(), emailVerifiedAt: user.emailVerifiedAt ?? new Date() },
     });
 
     // ----------------------------------------

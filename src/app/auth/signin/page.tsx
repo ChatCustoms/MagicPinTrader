@@ -15,6 +15,9 @@ function SignInForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
+  // Right password but the email isn't confirmed yet: offer a new link
+  const [unverified, setUnverified] = useState(false);
+  const [resending, setResending] = useState(false);
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -39,7 +42,10 @@ function SignInForm() {
         redirect: false,
       });
 
-      if (result?.code === 'rate_limited') {
+      setUnverified(false);
+      if (result?.code === 'email_unverified') {
+        setUnverified(true);
+      } else if (result?.code === 'rate_limited') {
         toast.error('Too many sign-in attempts. Please wait a few minutes and try again.');
       } else if (result?.error) {
         toast.error('Invalid email or password');
@@ -109,6 +115,30 @@ function SignInForm() {
               {isLoading ? 'Signing in...' : 'Sign in'}
             </Button>
           </form>
+          {unverified && (
+            <div className="mt-4 space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              <p>Please confirm your email first: click the link we sent when you signed up.</p>
+              <Button type="button" size="sm" variant="outline" disabled={resending}
+                onClick={async () => {
+                  setResending(true);
+                  try {
+                    const res = await fetch('/api/auth/resend-verification', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ email: formData.email }),
+                    });
+                    if (res.status === 429) toast.error('Too many requests. Please try again later.');
+                    else toast.success('A new link is on its way. Check your email.');
+                  } catch {
+                    toast.error('An error occurred. Please try again.');
+                  } finally {
+                    setResending(false);
+                  }
+                }}>
+                {resending ? 'Sending…' : 'Send a new link'}
+              </Button>
+            </div>
+          )}
           <div className="mt-4 text-center text-sm text-muted-foreground">
             Don't have an account?{' '}
             <Link
