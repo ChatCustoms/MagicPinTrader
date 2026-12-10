@@ -5,6 +5,7 @@ import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { z } from 'zod';
 import { canEditPin, canSeePin } from '@/lib/pin-access';
 import { logError } from '@/lib/log';
+import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 
 const MAX_PHOTOS_PER_PIN = 5;
 const addPhotosSchema = z.object({
@@ -131,6 +132,11 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       );
     }
 
+    const removed = await prisma.photo.findMany({
+      where: { id: { in: photoIds }, pinId: id },
+      select: { url: true },
+    });
+
     // Delete photos and their fingerprints, so a deleted photo can't still match
     await prisma.$transaction([
       prisma.pinFingerprint.deleteMany({
@@ -143,6 +149,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
         },
       }),
     ]);
+    deleteFilesLater(removed.map((p) => p.url));
 
     // Return updated pin with photos
     const pin = await prisma.pin.findUnique({

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { logError } from '@/lib/log';
+import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { compare } from 'bcryptjs';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { deleteUserAccount, DeleteUserError, longestStandingAdmin } from '@/lib/delete-user';
@@ -70,11 +71,11 @@ export async function PATCH(req: NextRequest) {
 
     // A new picture must be one this user uploaded to our Cloudinary folder.
     // Re-sending the current value unchanged is allowed.
+    const current =
+      data.profileImage !== undefined
+        ? await prisma.user.findUnique({ where: { id: session.user.id }, select: { profileImage: true } })
+        : null;
     if (typeof data.profileImage === 'string') {
-      const current = await prisma.user.findUnique({
-        where: { id: session.user.id },
-        select: { profileImage: true },
-      });
       if (
         data.profileImage !== current?.profileImage &&
         !isOwnCloudinaryUrl(data.profileImage, session.user.id)
@@ -97,6 +98,11 @@ export async function PATCH(req: NextRequest) {
         role: true,
       },
     });
+
+    // The replaced or removed picture's file is no longer needed
+    if (current?.profileImage && current.profileImage !== user.profileImage) {
+      deleteFilesLater([current.profileImage]);
+    }
 
     return NextResponse.json(user);
   } catch (error) {
@@ -143,7 +149,8 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'The last admin cannot be deleted' }, { status: 400 });
     }
 
-    await deleteUserAccount(session.user.id, newOwner);
+    const files = await deleteUserAccount(session.user.id, newOwner);
+    deleteFilesLater(files);
     return NextResponse.json({ message: 'Your account has been deleted' });
   } catch (error) {
     if (error instanceof DeleteUserError) {

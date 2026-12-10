@@ -9,6 +9,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/log';
 import { deleteUserAccount, DeleteUserError } from '@/lib/delete-user';
+import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 
 const bodySchema = z.object({ confirmEmail: z.string().trim().toLowerCase().max(320) });
 
@@ -39,7 +40,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: 'The email typed does not match this user' }, { status: 400 });
     }
 
-    await deleteUserAccount(id, session.user.id);
+    const files = await deleteUserAccount(id, session.user.id);
+    deleteFilesLater(files);
     return NextResponse.json({ message: 'User deleted' });
   } catch (error) {
     if (error instanceof DeleteUserError) {

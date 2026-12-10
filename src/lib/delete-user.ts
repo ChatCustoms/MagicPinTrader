@@ -12,8 +12,8 @@
 // Their sessions end on the next request: the JWT callback in auth.ts drops
 // sessions whose user no longer exists.
 //
-// Cloudinary files (profile picture, deleted pins' photos) are not removed;
-// that is a separate piece of work.
+// Returns the photo URLs the deleted records used (profile picture, deleted
+// pins' photos, photos of their copies), for removal from Cloudinary.
 
 import { prisma } from '@/lib/prisma';
 
@@ -29,11 +29,11 @@ export async function longestStandingAdmin(excludeUserId: string) {
   return admin?.id ?? null;
 }
 
-export async function deleteUserAccount(userId: string, newOwnerId: string) {
+export async function deleteUserAccount(userId: string, newOwnerId: string): Promise<(string | null)[]> {
   if (userId === newOwnerId) throw new DeleteUserError('Cannot hand pins to the user being deleted');
 
-  await prisma.$transaction(async (tx) => {
-    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true, role: true } });
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true, role: true, profileImage: true } });
     if (!user) throw new DeleteUserError('User not found');
 
     // Never leave the site without an admin
@@ -55,6 +55,12 @@ export async function deleteUserAccount(userId: string, newOwnerId: string) {
       .map((p) => p.id);
     const keep = submitted.filter((p) => !remove.includes(p.id)).map((p) => p.id);
 
+    const files: (string | null)[] = [user.profileImage];
+    files.push(...(await tx.collectionItem.findMany({ where: { userId }, select: { photoUrl: true } })).map((i) => i.photoUrl));
+    if (remove.length > 0) {
+      files.push(...(await tx.photo.findMany({ where: { pinId: { in: remove } }, select: { url: true } })).map((p) => p.url));
+    }
+
     if (keep.length > 0) {
       await tx.pin.updateMany({ where: { id: { in: keep } }, data: { createdById: newOwnerId } });
     }
@@ -66,5 +72,6 @@ export async function deleteUserAccount(userId: string, newOwnerId: string) {
 
     await tx.passwordResetToken.deleteMany({ where: { email: user.email } });
     await tx.user.delete({ where: { id: userId } });
+    return files;
   });
 }

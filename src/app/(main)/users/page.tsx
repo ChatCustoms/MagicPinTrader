@@ -29,6 +29,7 @@ import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { ConfirmDeleteDialog } from '@/components/account/confirm-delete-dialog';
+import { CleanupPhotosButton } from '@/components/account/cleanup-photos-button';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -231,6 +232,11 @@ export default function UsersPage() {
             ? 'Manage user accounts and roles'
             : 'View user accounts (Moderator view - read only)'}
         </p>
+        {isAdmin && (
+          <div className="mt-3">
+            <CleanupPhotosButton />
+          </div>
+        )}
       </div>
 
       {/* ==========================================

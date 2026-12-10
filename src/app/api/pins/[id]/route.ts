@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
+import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
 
 interface RouteParams {
@@ -271,11 +272,18 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       );
     }
 
+    // Files to remove from Cloudinary once the records are gone
+    const [photos, ownItems] = await Promise.all([
+      prisma.photo.findMany({ where: { pinId: id }, select: { url: true } }),
+      prisma.collectionItem.findMany({ where: { pinId: id, userId: session.user.id }, select: { photoUrl: true } }),
+    ]);
+
     // The caller's own copies go with it (photos, sets, fingerprints cascade)
     await prisma.$transaction([
       prisma.collectionItem.deleteMany({ where: { pinId: id, userId: session.user.id } }),
       prisma.pin.delete({ where: { id } }),
     ]);
+    deleteFilesLater([...photos.map((p) => p.url), ...ownItems.map((i) => i.photoUrl)]);
 
     return NextResponse.json({ message: 'Pin deleted successfully' });
   } catch (error) {

@@ -12,6 +12,7 @@ import { prisma } from '@/lib/prisma';
 import { updateCollectionItemSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { logError } from '@/lib/log';
+import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -29,7 +30,8 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const { id } = await context.params;
-    if (!(await findOwnItem(id, session.user.id))) {
+    const before = await findOwnItem(id, session.user.id);
+    if (!before) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
     }
 
@@ -60,6 +62,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
         ...(data.pricePaid !== undefined && { pricePaid: data.pricePaid }),
       },
     });
+    if (before.photoUrl && before.photoUrl !== item.photoUrl) deleteFilesLater([before.photoUrl]);
     return NextResponse.json(item);
   } catch (error) {
     logError('Error updating collection item', error);
@@ -74,11 +77,13 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const { id } = await context.params;
-    if (!(await findOwnItem(id, session.user.id))) {
+    const item = await findOwnItem(id, session.user.id);
+    if (!item) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
     }
 
     await prisma.collectionItem.delete({ where: { id } });
+    deleteFilesLater([item.photoUrl]);
     return NextResponse.json({ message: 'Removed from your collection' });
   } catch (error) {
     logError('Error deleting collection item', error);
