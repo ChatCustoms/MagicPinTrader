@@ -35,6 +35,8 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportsQueue } from '@/components/moderation/reports-queue';
 import { toast } from 'sonner';
+import { Input } from '@/components/ui/input';
+import { isUnnamedPin } from '@/lib/unnamed-pin';
 import { CheckCircle, XCircle, Clock, User, Calendar, Flag } from 'lucide-react';
 
 // ============================================
@@ -94,6 +96,14 @@ export default function ModerationPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports'>('pending');
   const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
+  // Names typed for "Unnamed pin" submissions, sent along when approving
+  const [names, setNames] = useState<{ [key: string]: string }>({});
+  const nameFor = (pinId: string) => names[pinId]?.trim() || undefined;
+  // An unnamed pin can't be approved until a real name is typed
+  const stillUnnamed = (pin: { id: string; title: string }) => {
+    const typed = nameFor(pin.id);
+    return isUnnamedPin(pin.title) && (!typed || isUnnamedPin(typed));
+  };
   const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
 
   // ============================================
@@ -180,6 +190,7 @@ export default function ModerationPage() {
           pinId,
           action,
           notes: moderationNotes[pinId] || undefined, // Include notes if provided
+          title: action === 'APPROVE' ? nameFor(pinId) : undefined,
         }),
       });
 
@@ -254,6 +265,7 @@ export default function ModerationPage() {
           pinId,
           action: 'APPROVE',
           notes: 'Restored from rejected status',
+          title: nameFor(pinId),
         }),
       });
 
@@ -546,6 +558,20 @@ export default function ModerationPage() {
                       MODERATION ACTIONS - For PENDING pins
                       Allows approve/reject with optional notes
                       ========================================== */}
+                  {/* Unnamed pin (from Add many): name it here to approve it */}
+                  {pin.status !== 'APPROVED' && isUnnamedPin(pin.title) && (
+                    <div className="space-y-1 border-t pt-4">
+                      <Label htmlFor={`name-${pin.id}`}>Name this pin (needed to approve it)</Label>
+                      <Input
+                        id={`name-${pin.id}`}
+                        placeholder="e.g. Mickey Sorcerer 2019"
+                        maxLength={200}
+                        value={names[pin.id] || ''}
+                        onChange={(e) => setNames((prev) => ({ ...prev, [pin.id]: e.target.value }))}
+                      />
+                    </div>
+                  )}
+
                   {pin.status === 'PENDING' && (
                     <div className="space-y-3 border-t pt-4">
                       {/* Notes input */}
@@ -568,7 +594,8 @@ export default function ModerationPage() {
                       <div className="flex flex-col sm:flex-row gap-2">
                         <Button
                           onClick={() => handleModerate(pin.id, 'APPROVE')}
-                          className="flex-1 font-bold text-black"
+                          disabled={stillUnnamed(pin)}
+                          className="flex-1 font-bold"
                           variant="default"
                         >
                           <CheckCircle className="h-4 w-4 mr-2" />
@@ -576,7 +603,7 @@ export default function ModerationPage() {
                         </Button>
                         <Button
                           onClick={() => handleModerate(pin.id, 'REJECT')}
-                          className="flex-1 font-bold text-black"
+                          className="flex-1 font-bold"
                           variant="destructive"
                         >
                           <XCircle className="h-4 w-4 mr-2" />
@@ -602,6 +629,7 @@ export default function ModerationPage() {
                         {/* Restore button - Moves pin back to approved */}
                         <Button
                           onClick={() => handleRestorePin(pin.id)}
+                          disabled={stillUnnamed(pin)}
                           className="flex-1 font-bold"
                           variant="default"
                         >

@@ -9,6 +9,8 @@ const moderatePinSchema = z.object({
   pinId: z.string(),
   action: z.enum(['APPROVE', 'REJECT']),
   notes: z.string().optional(),
+  // Lets staff name an "Unnamed pin" (from Add many) as they approve it
+  title: z.string().trim().min(1).max(200).optional(),
 });
 
 // POST /api/pins/moderate - Approve or reject a pin (moderators/admins only)
@@ -38,7 +40,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { pinId, action, notes } = validated.data;
+    const { pinId, action, notes, title } = validated.data;
 
     // Check if pin exists
     const pin = await prisma.pin.findUnique({
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Pins added without a name stay out of the catalog until named
-    if (action === 'APPROVE' && isUnnamedPin(pin.title)) {
+    if (action === 'APPROVE' && isUnnamedPin(title ?? pin.title)) {
       return NextResponse.json(
         { error: 'Give this pin a name (Edit) before approving it' },
         { status: 400 }
@@ -71,6 +73,7 @@ export async function POST(req: NextRequest) {
       where: { id: pinId },
       data: {
         status: action === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        ...(title && { title }),
         moderatedById: session.user.id,
         moderatedAt: new Date(),
         moderationNotes: notes || null,
