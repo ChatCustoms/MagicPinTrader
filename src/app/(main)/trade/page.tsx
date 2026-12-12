@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useQuery } from '@tanstack/react-query';
@@ -10,7 +11,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { GitCompare, Plus, CheckCircle, Clock, TrendingUp, Heart, Sparkles, Users } from 'lucide-react';
+import { GitCompare, Plus, CheckCircle, Clock, TrendingUp, Heart, Sparkles, Users, Inbox, ArrowRightLeft } from 'lucide-react';
+import { MakeOfferDialog } from '@/components/trade/make-offer-dialog';
+import { OfferStatusBadge, needsMe, type OfferSummary } from '@/components/trade/offer-status';
 import { toast } from 'sonner';
 
 // Matches the database's TradeListingStatus
@@ -46,8 +49,6 @@ const statusConfig: Record<ListingStatus, { label: string; color: string; icon: 
   TRADED: { label: 'Traded', color: 'bg-green-600 text-white', icon: CheckCircle },
 };
 
-const offersSoon = () => toast.info('Trade offers are coming in the next update.');
-
 function PinThumb({ url, alt }: { url?: string | null; alt: string }) {
   return (
     <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-md bg-muted">
@@ -57,6 +58,7 @@ function PinThumb({ url, alt }: { url?: string | null; alt: string }) {
 }
 
 function ListingCard({ listing, mine, children }: { listing: TradeListing; mine: boolean; children?: React.ReactNode }) {
+  const [offering, setOffering] = useState(false);
   const status = statusConfig[listing.status];
   const StatusIcon = status.icon;
   return (
@@ -92,13 +94,16 @@ function ListingCard({ listing, mine, children }: { listing: TradeListing; mine:
             <Button
               variant="outline"
               className="shrink-0 border-primary text-primary hover:bg-primary hover:text-primary-foreground"
-              onClick={offersSoon}
+              onClick={() => setOffering(true)}
             >
               Make Offer
             </Button>
           )}
         </div>
       </CardHeader>
+      {offering && (
+        <MakeOfferDialog open={offering} onOpenChange={setOffering} toUser={listing.user} preselectGet={[listing.pin.id]} />
+      )}
     </Card>
   );
 }
@@ -219,8 +224,75 @@ function MatchesTab() {
   );
 }
 
+function OfferRow({ offer, me }: { offer: OfferSummary; me?: string }) {
+  const iSent = offer.fromUser.id === me;
+  const other = (iSent ? offer.toUser : offer.fromUser).name || 'a collector';
+  const titles = (give: boolean) =>
+    offer.items.filter((i) => (i.side === 'GIVE') === give).map((i) => i.pin.title).join(', ') || 'nothing yet';
+  const youGive = titles(iSent);
+  const youGet = titles(!iSent);
+  const waiting = needsMe(offer, me);
+  return (
+    <Link href={`/trade/offers/${offer.id}`} className="block">
+      <Card className={`border-border bg-card transition-all hover:border-magic-gold ${waiting ? 'border-magic-gold' : ''}`}>
+        <CardHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className="text-base">{iSent ? `To ${other}` : `From ${other}`}</CardTitle>
+            <OfferStatusBadge status={offer.status} />
+            {waiting && <Badge className="bg-magic-red text-white">Needs you</Badge>}
+          </div>
+          <CardDescription className="mt-1 flex flex-wrap items-center gap-1">
+            <span>You give: {youGive}</span>
+            <ArrowRightLeft className="mx-1 h-3 w-3" />
+            <span>You get: {youGet}</span>
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    </Link>
+  );
+}
+
+function OffersTab({ offers, isLoading, me }: { offers?: OfferSummary[]; isLoading: boolean; me?: string }) {
+  if (isLoading) return <ListSkeleton />;
+  if (!offers || offers.length === 0) {
+    return (
+      <EmptyCard icon={Inbox} title="No offers yet">
+        Find a pin you want on the Matches or All tab and tap &quot;Make Offer&quot;.
+      </EmptyCard>
+    );
+  }
+  const waiting = offers.filter((o) => needsMe(o, me));
+  const open = offers.filter((o) => !needsMe(o, me) && (o.status === 'PENDING' || o.status === 'ACCEPTED'));
+  const past = offers.filter((o) => o.status !== 'PENDING' && o.status !== 'ACCEPTED');
+  const group = (title: string, list: OfferSummary[]) =>
+    list.length > 0 && (
+      <section className="space-y-3">
+        <h2 className="font-heading text-xl text-primary">{title}</h2>
+        {list.map((o) => (
+          <OfferRow key={o.id} offer={o} me={me} />
+        ))}
+      </section>
+    );
+  return (
+    <div className="space-y-8">
+      {group('Needs you', waiting)}
+      {group('In progress', open)}
+      {group('Past offers', past)}
+    </div>
+  );
+}
+
 export default function TradePage() {
-  const [selectedTab, setSelectedTab] = useState('matches');
+  return (
+    <Suspense fallback={<ListSkeleton />}>
+      <TradeBoard />
+    </Suspense>
+  );
+}
+
+function TradeBoard() {
+  const searchParams = useSearchParams();
+  const [selectedTab, setSelectedTab] = useState(searchParams.get('tab') === 'offers' ? 'offers' : 'matches');
   const { data: session } = useSession();
   const myId = session?.user?.id;
 
@@ -229,6 +301,16 @@ export default function TradePage() {
     queryFn: async () => {
       const res = await fetch('/api/trade');
       if (!res.ok) throw new Error('Failed to fetch trade listings');
+      return res.json();
+    },
+  });
+
+  const { data: offerData, isLoading: offersLoading } = useQuery<{ offers: OfferSummary[]; needingMe: number }>({
+    queryKey: ['offers'],
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const res = await fetch('/api/offers');
+      if (!res.ok) throw new Error('Failed to fetch offers');
       return res.json();
     },
   });
@@ -289,6 +371,12 @@ export default function TradePage() {
           <TabsTrigger value="matches" className={tabClass}>
             <Sparkles className="mr-1 h-4 w-4" /> Matches
           </TabsTrigger>
+          <TabsTrigger value="offers" className={tabClass}>
+            <Inbox className="mr-1 h-4 w-4" /> Offers
+            {!!offerData?.needingMe && (
+              <span className="ml-1 rounded-full bg-magic-red px-1.5 text-xs text-white">{offerData.needingMe}</span>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="all" className={tabClass}>All</TabsTrigger>
           <TabsTrigger value="listed" className={tabClass}>Active</TabsTrigger>
           <TabsTrigger value="pending" className={tabClass}>Pending</TabsTrigger>
@@ -297,6 +385,10 @@ export default function TradePage() {
 
         <TabsContent value="matches" className="mt-6">
           <MatchesTab />
+        </TabsContent>
+
+        <TabsContent value="offers" className="mt-6">
+          <OffersTab offers={offerData?.offers} isLoading={offersLoading} me={myId} />
         </TabsContent>
 
         {['all', 'listed', 'pending', 'traded'].map((tab) => (

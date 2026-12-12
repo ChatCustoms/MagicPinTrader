@@ -9,6 +9,7 @@
 //   - the duplicate's photos and fingerprints move to the kept pin (more
 //     angles help photo matching)
 //   - set / character / tag links the kept pin lacks are copied over
+//   - trade offers that include the duplicate now include the kept pin
 //   - pins merged into the duplicate earlier now point at the kept pin
 //   - open reports on the duplicate are resolved
 //   - the duplicate's moderator note is added to the kept pin's, labelled
@@ -97,6 +98,18 @@ export async function mergePins(duplicateId: string, keepId: string, staffId: st
     if (sets.length) await tx.pinOnSet.createMany({ data: sets.map((s) => ({ pinId: keep.id, setId: s.setId })), skipDuplicates: true });
     if (characters.length) await tx.pinOnCharacter.createMany({ data: characters.map((c) => ({ pinId: keep.id, characterId: c.characterId })), skipDuplicates: true });
     if (tags.length) await tx.pinOnTag.createMany({ data: tags.map((t) => ({ pinId: keep.id, tagId: t.tagId })), skipDuplicates: true });
+
+    // Trade offers that include the duplicate now include the kept pin (an
+    // offer that already has the kept pin on that side just loses the copy)
+    const offerItems = await tx.tradeOfferItem.findMany({ where: { pinId: dup.id }, select: { id: true, offerId: true, side: true } });
+    for (const oi of offerItems) {
+      const clash = await tx.tradeOfferItem.findUnique({
+        where: { offerId_side_pinId: { offerId: oi.offerId, side: oi.side, pinId: keep.id } },
+        select: { id: true },
+      });
+      if (clash) await tx.tradeOfferItem.delete({ where: { id: oi.id } });
+      else await tx.tradeOfferItem.update({ where: { id: oi.id }, data: { pinId: keep.id } });
+    }
 
     // No chains: earlier merges into the duplicate now point at the kept pin
     await tx.pin.updateMany({ where: { duplicateOfId: dup.id }, data: { duplicateOfId: keep.id } });
