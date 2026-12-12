@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { ArrowLeft, Search, Plus, X, Calendar, Layers } from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Calendar, Layers, Heart, Check } from 'lucide-react';
+import { SetProgress } from '@/components/sets/set-progress';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import Image from 'next/image';
@@ -27,7 +28,12 @@ interface Pin {
   photos: Array<{ url: string; alt: string | null }>;
   franchise: { name: string } | null;
   characters: Array<{ character: { name: string } }>;
+  myKinds?: Array<'OWNED' | 'WISHLIST'>; // the viewer's own copy / wish
 }
+
+type Show = 'all' | 'missing' | 'owned';
+const owns = (pin: Pin) => pin.myKinds?.includes('OWNED') ?? false;
+const wishes = (pin: Pin) => pin.myKinds?.includes('WISHLIST') ?? false;
 
 interface PinSet {
   id: string;
@@ -43,6 +49,7 @@ export default function SetDetailPage() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [selectedPins, setSelectedPins] = useState<Set<string>>(new Set());
   const [pinSearchQuery, setPinSearchQuery] = useState('');
+  const [show, setShow] = useState<Show>('all');
 
   const queryClient = useQueryClient();
 
@@ -129,6 +136,34 @@ export default function SetDetailPage() {
     },
   });
 
+  // Add pins to the viewer's wishlist, one request each. "Already there"
+  // (409) counts as done.
+  const wishlistMutation = useMutation({
+    mutationFn: async (pinIds: string[]) => {
+      let added = 0;
+      let failed = 0;
+      for (const pinId of pinIds) {
+        const res = await fetch('/api/collection', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pinId, kind: 'WISHLIST' }),
+        });
+        if (res.ok) added++;
+        else if (res.status !== 409) failed++;
+      }
+      return { added, failed };
+    },
+    onSuccess: ({ added, failed }) => {
+      queryClient.invalidateQueries({ queryKey: ['set-pins', setId] });
+      queryClient.invalidateQueries({ queryKey: ['collection'] });
+      if (failed > 0) toast.error(`${failed} pin${failed !== 1 ? 's' : ''} couldn't be added. Please try again.`);
+      else toast.success(added === 1 ? 'Added to your wishlist' : `Added ${added} pins to your wishlist`);
+    },
+    onError: () => {
+      toast.error('Could not add to your wishlist');
+    },
+  });
+
   const handleAddPins = () => {
     if (selectedPins.size === 0) {
       toast.error('Please select at least one pin');
@@ -147,8 +182,13 @@ export default function SetDetailPage() {
     setSelectedPins(newSelection);
   };
 
+  const ownedCount = pins?.filter(owns).length ?? 0;
+  const missing = pins?.filter((p) => !owns(p)) ?? [];
+  const missingNotWished = missing.filter((p) => !wishes(p));
+
   const filteredPins = pins?.filter((pin) =>
-    pin.title.toLowerCase().includes(searchQuery.toLowerCase())
+    pin.title.toLowerCase().includes(searchQuery.toLowerCase()) &&
+    (show === 'all' || (show === 'owned' ? owns(pin) : !owns(pin)))
   );
 
   // Filter available pins to exclude already added pins
@@ -211,6 +251,24 @@ export default function SetDetailPage() {
               <Layers className="h-4 w-4" />
               <span>{pins?.length || 0} pins in this set</span>
             </div>
+            {pins && pins.length > 0 && (
+              <div className="mt-3 max-w-md space-y-3">
+                <SetProgress owned={ownedCount} total={pins.length} />
+                {missingNotWished.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => wishlistMutation.mutate(missingNotWished.map((p) => p.id))}
+                    disabled={wishlistMutation.isPending}
+                  >
+                    <Heart className="mr-2 h-4 w-4" />
+                    {wishlistMutation.isPending
+                      ? 'Adding...'
+                      : `Add ${missingNotWished.length} missing pin${missingNotWished.length !== 1 ? 's' : ''} to my wishlist`}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
 
           {isStaff && (
@@ -338,6 +396,24 @@ export default function SetDetailPage() {
               className="pl-10"
             />
           </div>
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Show">
+            {([
+              ['all', `All (${pins?.length ?? 0})`],
+              ['missing', `Missing (${missing.length})`],
+              ['owned', `Owned (${ownedCount})`],
+            ] as const).map(([value, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={show === value ? 'default' : 'outline'}
+                aria-pressed={show === value}
+                onClick={() => setShow(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
         </CardContent>
       </Card>
 
@@ -398,9 +474,34 @@ export default function SetDetailPage() {
                     {pin.isLimitedEdition && (
                       <Badge className="bg-magic-gold text-primary">LE</Badge>
                     )}
+                    {owns(pin) && (
+                      <Badge className="bg-green-600 text-white">
+                        <Check className="mr-1 h-3 w-3" />
+                        Owned
+                      </Badge>
+                    )}
+                    {!owns(pin) && wishes(pin) && (
+                      <Badge variant="outline">
+                        <Heart className="mr-1 h-3 w-3" />
+                        On wishlist
+                      </Badge>
+                    )}
                   </CardDescription>
                 </CardHeader>
               </Link>
+              {!owns(pin) && !wishes(pin) && (
+                <CardContent className="pt-0">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => wishlistMutation.mutate([pin.id])}
+                    disabled={wishlistMutation.isPending}
+                  >
+                    <Heart className="mr-2 h-4 w-4" />
+                    Add to wishlist
+                  </Button>
+                </CardContent>
+              )}
             </Card>
           ))}
         </div>
@@ -408,13 +509,21 @@ export default function SetDetailPage() {
         <Card className="border-border bg-card">
           <CardContent className="py-12 text-center">
             <Layers className="mx-auto h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-4 text-lg font-semibold text-card-foreground">No pins in this set</h3>
+            <h3 className="mt-4 text-lg font-semibold text-card-foreground">
+              {pins && pins.length > 0 && show === 'missing' && !searchQuery
+                ? 'You own every pin in this set'
+                : pins && pins.length > 0
+                  ? 'No pins to show'
+                  : 'No pins in this set'}
+            </h3>
             <p className="mt-2 text-sm text-muted-foreground">
               {searchQuery
                 ? 'Try adjusting your search terms'
-                : 'Get started by adding pins to this set'}
+                : pins && pins.length > 0
+                  ? show === 'owned' ? "You don't own any pins in this set yet" : ''
+                  : 'Get started by adding pins to this set'}
             </p>
-            {!searchQuery && isStaff && (
+            {!searchQuery && isStaff && (!pins || pins.length === 0) && (
               <Button
                 className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
                 onClick={() => setIsAddDialogOpen(true)}

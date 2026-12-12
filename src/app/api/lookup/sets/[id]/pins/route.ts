@@ -51,6 +51,11 @@ export async function GET(
                     character: true,
                   },
                 },
+                // the viewer's own copy / wish only, never anyone else's
+                collectionItems: {
+                  where: { userId: session.user.id },
+                  select: { kind: true },
+                },
               },
             },
           },
@@ -62,8 +67,12 @@ export async function GET(
       return NextResponse.json({ error: 'Set not found' }, { status: 404 });
     }
 
-    // Flatten the structure to return just the pins
-    const pins = set.pins.map((pinOnSet) => pinOnSet.pin);
+    // Flatten to just the pins; myKinds says whether the viewer owns /
+    // wishes for each one
+    const pins = set.pins.map(({ pin: { collectionItems, ...pin } }) => ({
+      ...pin,
+      myKinds: collectionItems.map((i) => i.kind),
+    }));
 
     return NextResponse.json(pins);
   } catch (error) {

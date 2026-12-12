@@ -10,9 +10,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Layers, Search, Plus, Calendar } from 'lucide-react';
+import { Layers, Search, Plus, Calendar, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { SetProgress } from '@/components/sets/set-progress';
 
 interface Set {
   id: string;
@@ -20,12 +21,14 @@ interface Set {
   year: number | null;
   notes: string | null;
   _count: {
-    pins: number;
+    pins: number; // pins you can see in this set
   };
+  ownedCount: number; // of those, how many you own
 }
 
 export default function SetsPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [onlyStarted, setOnlyStarted] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -75,8 +78,10 @@ export default function SetsPage() {
   };
 
   const filteredSets = sets?.filter((set) =>
-    set.name.toLowerCase().includes(searchQuery.toLowerCase())
+    set.name.toLowerCase().includes(searchQuery.toLowerCase()) &&
+    (!onlyStarted || set.ownedCount > 0)
   );
+  const completeSets = sets?.filter((s) => s._count.pins > 0 && s.ownedCount >= s._count.pins).length ?? 0;
 
   return (
     <div className="space-y-6">
@@ -169,6 +174,15 @@ export default function SetsPage() {
               className="pl-10"
             />
           </div>
+          <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={onlyStarted}
+              onChange={(e) => setOnlyStarted(e.target.checked)}
+              className="h-4 w-4"
+            />
+            Only sets I&apos;ve started
+          </label>
         </CardContent>
       </Card>
 
@@ -198,15 +212,11 @@ export default function SetsPage() {
 
         <Card className="border-border bg-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-card-foreground">Years Covered</CardTitle>
-            <Calendar className="h-4 w-4 text-magic-gold" />
+            <CardTitle className="text-sm font-medium text-card-foreground">Sets You&apos;ve Completed</CardTitle>
+            <CheckCircle2 className="h-4 w-4 text-magic-gold" />
           </CardHeader>
           <CardContent>
-            <div className="text-3xl font-bold text-primary">
-              {sets
-                ? new Set(sets.filter((s) => s.year).map((s) => s.year)).size
-                : 0}
-            </div>
+            <div className="text-3xl font-bold text-primary">{completeSets}</div>
           </CardContent>
         </Card>
       </div>
@@ -248,6 +258,9 @@ export default function SetsPage() {
                       {set._count.pins}
                     </Badge>
                   </div>
+                  {set._count.pins > 0 && (
+                    <SetProgress owned={set.ownedCount} total={set._count.pins} className="mt-3" />
+                  )}
                 </CardHeader>
                 {set.notes && (
                   <CardContent>
