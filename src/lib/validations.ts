@@ -13,14 +13,18 @@ export const loginSchema = z.object({
 });
 
 // Pin schemas
-export const createPinSchema = z.object({
+//
+// Defaults live only in the create schemas. zod 4 applies a field's default
+// even inside .partial(), so an edit schema built from a schema with defaults
+// would quietly reset fields the edit didn't send (e.g. quantity back to 1).
+const pinFields = z.object({
   title: z.string().min(1, 'Title is required'),
   description: z.string().optional(),
   releaseDate: z.string().datetime().optional().nullable(),
   releaseYear: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
   manufacturer: z.string().optional().nullable(),
   backstampText: z.string().optional().nullable(),
-  isLimitedEdition: z.boolean().default(false),
+  isLimitedEdition: z.boolean().optional(),
   editionSize: z.number().int().positive().optional().nullable(),
   finish: z.string().optional().nullable(),
   colorway: z.string().optional().nullable(),
@@ -32,28 +36,31 @@ export const createPinSchema = z.object({
   // Relations (IDs)
   franchiseId: z.string().optional().nullable(),
 
-  // The submitter's own copy, created with the pin (defaults to one owned copy)
-  item: z.lazy(() => collectionItemInputSchema).optional(),
-  // Set after the user reviewed the similar pins and says this one is different
-  confirmNotDuplicate: z.boolean().optional(),
-
   // Arrays of IDs or names (for creation)
   setIds: z.array(z.string()).optional(),
   characterIds: z.array(z.string()).optional(),
   tagIds: z.array(z.string()).optional(),
+});
+
+export const createPinSchema = pinFields.extend({
+  isLimitedEdition: z.boolean().default(false),
+
+  // The submitter's own copy, created with the pin (defaults to one owned copy)
+  item: z.lazy(() => collectionItemInputSchema).optional(),
+  // Set after the user reviewed the similar pins and says this one is different
+  confirmNotDuplicate: z.boolean().optional(),
 
   // Photos
   // Must be this user's Cloudinary uploads; checked in the route (isOwnCloudinaryUrl)
   photoUrls: z.array(z.string().max(500)).max(5, 'A pin can have at most 5 photos').optional(),
 });
 
-export const updatePinSchema = createPinSchema.omit({ item: true, photoUrls: true, confirmNotDuplicate: true }).partial();
+export const updatePinSchema = pinFields.partial();
 
 // A user's copy (or wish) of a catalog pin
 const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid date');
-export const collectionItemInputSchema = z.object({
-  kind: z.enum(['OWNED', 'WISHLIST']).default('OWNED'),
-  quantity: z.number().int().min(1).max(999).default(1),
+const itemFields = z.object({
+  quantity: z.number().int().min(1).max(999),
   condition: z.enum(['NEW', 'EXCELLENT', 'GOOD', 'FAIR', 'POOR']).optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
   // Must be the owner's own Cloudinary upload; checked in the route
@@ -64,12 +71,17 @@ export const collectionItemInputSchema = z.object({
   pricePaid: z.number().min(0).max(1_000_000).optional().nullable(),
 });
 
+export const collectionItemInputSchema = itemFields.extend({
+  kind: z.enum(['OWNED', 'WISHLIST']).default('OWNED'),
+  quantity: itemFields.shape.quantity.default(1),
+});
+
 export const addToCollectionSchema = collectionItemInputSchema.extend({
   pinId: z.string().min(1),
 });
 
 // Changing a kind (owned <-> wishlist) is done by removing and re-adding
-export const updateCollectionItemSchema = collectionItemInputSchema.omit({ kind: true }).partial();
+export const updateCollectionItemSchema = itemFields.partial();
 
 // Lookup schemas
 export const createSetSchema = z.object({
