@@ -13,6 +13,8 @@ const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   // null removes the picture
   profileImage: z.string().nullable().optional(),
+  // Let traders see my wishlist on their Matches tab
+  shareWishlist: z.boolean().optional(),
 });
 
 // GET /api/profile - Get current user profile
@@ -32,6 +34,7 @@ export async function GET(req: NextRequest) {
         profileImage: true,
         role: true,
         createdAt: true,
+        shareWishlist: true,
       },
     });
 
@@ -89,6 +92,7 @@ export async function PATCH(req: NextRequest) {
       data: {
         ...(data.name !== undefined && { name: data.name }),
         ...(data.profileImage !== undefined && { profileImage: data.profileImage }),
+        ...(data.shareWishlist !== undefined && { shareWishlist: data.shareWishlist }),
       },
       select: {
         id: true,
@@ -96,6 +100,7 @@ export async function PATCH(req: NextRequest) {
         email: true,
         profileImage: true,
         role: true,
+        shareWishlist: true,
       },
     });
 

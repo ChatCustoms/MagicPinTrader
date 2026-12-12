@@ -21,6 +21,7 @@ model User {
   role              UserRole  @default(USER)
   passwordChangedAt DateTime? // sessions issued before this are rejected
   emailVerifiedAt   DateTime? // null until the sign-up link is clicked; can't sign in before
+  shareWishlist     Boolean   @default(false) // let traders see my wishlist on their Matches tab (opt-in)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

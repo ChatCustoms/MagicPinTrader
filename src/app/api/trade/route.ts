@@ -4,30 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { createTradeListingSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { visiblePinsWhere } from '@/lib/pin-access';
+import { listingInclude, presentListing as present } from '@/lib/trade';
 
-// A listing offers one of the lister's OWNED collection items. It is shown
-// as { ...listing, pin, user }: the pin and the lister's name, never the
-// lister's collection details.
-const listingInclude = {
-  collectionItem: {
-    select: {
-      pin: {
-        include: {
-          photos: { take: 1, orderBy: { createdAt: 'asc' as const } },
-          franchise: true,
-          sets: { include: { set: true } },
-          characters: { include: { character: true } },
-        },
-      },
-      user: { select: { id: true, name: true } },
-    },
-  },
-};
-
-function present<T extends { collectionItem: { pin: unknown; user: unknown } }>(listing: T) {
-  const { collectionItem, ...rest } = listing;
-  return { ...rest, pin: collectionItem.pin, user: collectionItem.user };
-}
+// A listing offers one of the lister's OWNED collection items (see src/lib/trade.ts).
 
 const STATUSES = ['LISTED', 'PENDING', 'TRADED'] as const;
 type ListingStatus = (typeof STATUSES)[number];
