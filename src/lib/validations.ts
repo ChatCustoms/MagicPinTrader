@@ -47,6 +47,9 @@ export const createPinSchema = pinFields.extend({
 
   // The submitter's own copy, created with the pin (defaults to one owned copy)
   item: z.lazy(() => collectionItemInputSchema).optional(),
+  // Submit the pin to the catalog only: no copy is added to the submitter's
+  // collection or wishlist (then `item` must not be given)
+  catalogOnly: z.boolean().optional(),
   // Set after the user reviewed the similar pins and says this one is different
   confirmNotDuplicate: z.boolean().optional(),
 

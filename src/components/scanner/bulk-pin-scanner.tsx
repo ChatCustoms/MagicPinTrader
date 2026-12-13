@@ -1,0 +1,706 @@
+'use client';
+
+// Bulk Pin Scanner: one photo of a whole pin board -> one box per pin,
+// found automatically and corrected by hand -> one full-resolution image
+// per pin, reviewed in a gallery -> the chosen images handed to Add many
+// (onContinue), a round at a time. Everything here happens on the device;
+// nothing is uploaded until the user taps Add all in Add many, which then
+// uploads only those single-pin images, through its usual checks.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import {
+  Camera, Check, Combine, ImageIcon, Loader2, Plus, RotateCcw, RotateCw, ScanSearch, ShieldCheck, SplitSquareHorizontal,
+  Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut,
+} from 'lucide-react';
+import { loadPhoto, previewUrl, detectionPixels, ScannerImageError, type LoadedPhoto } from '@/lib/scanner/image';
+import { detectPins, DetectCancelled, stopScanner } from '@/lib/scanner/detect-client';
+import {
+  DETECT_METHODS,
+  SENSITIVITIES,
+  type DetectMethod,
+  type DetectStage,
+  type Rotation,
+  type Sensitivity,
+} from '@/lib/scanner/types';
+import {
+  addBox, confirmBox, fromDetected, mergeBoxes, rotateBoxes, setRemoved, splitBox, summarize, typicalSize,
+  type EditBox,
+} from '@/lib/scanner/boxes';
+import { BoxEditor, type EditMode } from './box-editor';
+import { CropGallery, type Crop } from './crop-gallery';
+import { cropBox, DEFAULT_CROP_PADDING } from '@/lib/scanner/crop';
+import { MAX_ZOOM, MIN_ZOOM, zoomIn, zoomOut } from './use-pinch-zoom';
+
+type Stage = 'pick' | 'opening' | 'preview' | 'detecting' | 'results' | 'cutting' | 'crops';
+
+// Padding choices for the pin images (share of the pin's longer side)
+const PADDINGS = [0, 0.04, DEFAULT_CROP_PADDING, 0.12, 0.16];
+
+const STAGE_TEXT: Record<DetectStage | 'preparing', string> = {
+  preparing: 'Preparing photograph…',
+  loading: 'Loading the scanner (the first time downloads about 3.5 MB)…',
+  detecting: 'Detecting potential pins…',
+};
+
+const MAX_UNDO = 50;
+
+interface Props {
+  // False while hidden (Add many is working on a round): no shortcuts
+  active: boolean;
+  // Add many's limit per round (it matches the hourly upload limits)
+  maxPerRound: number;
+  onContinue: (files: File[], labels: string[]) => void;
+}
+
+export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const libraryRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [stage, setStage] = useState<Stage>('pick');
+  const [photo, setPhoto] = useState<LoadedPhoto | null>(null);
+  const [rotation, setRotation] = useState<Rotation>(0);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [method, setMethod] = useState<DetectMethod>(DETECT_METHODS[0].id);
+  const [sensitivity, setSensitivity] = useState<Sensitivity>(DETECT_METHODS[0].defaultSensitivity);
+  const [progress, setProgress] = useState<DetectStage | 'preparing'>('preparing');
+  const [lastRun, setLastRun] = useState<{ found: number; ms: number; tooMany: boolean } | null>(null);
+  const [zoom, setZoom] = useState(1);
+
+  // The boxes being edited, with an undo history of earlier versions
+  const [boxes, setBoxes] = useState<EditBox[]>([]);
+  const [history, setHistory] = useState<EditBox[][]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<EditMode>('select');
+
+  // The cut pin images (full resolution), one per box
+  const [crops, setCrops] = useState<Crop[]>([]);
+  const [cutDone, setCutDone] = useState(0);
+  const [padding, setPadding] = useState(DEFAULT_CROP_PADDING);
+  const cutCancel = useRef(false);
+  const cropsRef = useRef<Crop[]>([]);
+  useEffect(() => {
+    cropsRef.current = crops;
+  }, [crops]);
+  // Free the pin images when leaving the page
+  useEffect(() => () => cropsRef.current.forEach((c) => URL.revokeObjectURL(c.url)), []);
+  const dropCrops = () => {
+    cropsRef.current.forEach((c) => URL.revokeObjectURL(c.url));
+    cropsRef.current = [];
+    setCrops([]);
+  };
+
+  // Free the preview image when it changes or the page closes
+  useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview);
+  }, [preview]);
+  // Stop the worker when leaving the page
+  useEffect(() => () => stopScanner(), []);
+
+  // Redraw the preview when the photo or its rotation changes
+  useEffect(() => {
+    if (!photo) return;
+    let cancelled = false;
+    previewUrl(photo, rotation)
+      .then((url) => {
+        if (cancelled) URL.revokeObjectURL(url);
+        else setPreview(url);
+      })
+      .catch(() => toast.error('Could not show this photo'));
+    return () => {
+      cancelled = true;
+    };
+  }, [photo, rotation]);
+
+  // ---- Editing with undo ---------------------------------------------------
+
+  // Saves the current boxes as an undo step (before a change)
+  const begin = useCallback(() => {
+    setHistory((h) => [...h.slice(-(MAX_UNDO - 1)), boxes]);
+  }, [boxes]);
+
+  // A complete change: one undo step
+  const commit = useCallback(
+    (next: EditBox[]) => {
+      begin();
+      setBoxes(next);
+    },
+    [begin]
+  );
+
+  const undo = () => {
+    if (history.length === 0) return;
+    setBoxes(history[history.length - 1]);
+    setHistory((h) => h.slice(0, -1));
+    setSelectedId(null);
+    setMode('select');
+  };
+
+  const selected = boxes.find((b) => b.id === selectedId) ?? null;
+
+  const removeSelected = useCallback(() => {
+    if (!selectedId) return;
+    commit(setRemoved(boxes, selectedId, true));
+    setSelectedId(null);
+  }, [boxes, commit, selectedId]);
+
+  // Desktop shortcuts: Delete removes the selected box, Escape cancels
+  useEffect(() => {
+    if (stage !== 'results' || !active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (typing) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        e.preventDefault();
+        removeSelected();
+      } else if (e.key === 'Escape') {
+        setMode('select');
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stage, active, selectedId, removeSelected]);
+
+  // Warn before leaving while there is marked or cut work to lose
+  const hasWork = boxes.length > 0 && (stage === 'results' || stage === 'cutting' || stage === 'crops');
+  useEffect(() => {
+    if (!hasWork) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasWork]);
+
+  // ---- Photo and detection -------------------------------------------------
+
+  const handleFile = async (list: FileList | null) => {
+    const file = list?.[0];
+    if (cameraRef.current) cameraRef.current.value = '';
+    if (libraryRef.current) libraryRef.current.value = '';
+    if (!file) return;
+
+    const before = stage;
+    setStage('opening');
+    try {
+      const loaded = await loadPhoto(file);
+      dropCrops();
+      setPhoto(loaded);
+      setRotation(0);
+      setBoxes([]);
+      setHistory([]);
+      setSelectedId(null);
+      setMode('select');
+      setLastRun(null);
+      setZoom(1);
+      setStage('preview');
+    } catch (error) {
+      toast.error(error instanceof ScannerImageError ? error.message : 'This photo could not be opened');
+      setStage(before === 'opening' ? 'pick' : before);
+    }
+  };
+
+  // Boxes turn with the photo, so edits are kept
+  const rotate = (by: 90 | -90) => {
+    setRotation((r) => (((r + by + 360) % 360) as Rotation));
+    if (boxes.length > 0) commit(rotateBoxes(boxes, by));
+  };
+
+  const findPins = async (m = method, s = sensitivity) => {
+    if (!photo) return;
+    setMethod(m);
+    setSensitivity(s);
+    const before = stage;
+    setStage('detecting');
+    setProgress('preparing');
+    setSelectedId(null);
+    setMode('select');
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      // Let the progress message paint before the (brief) drawing work
+      await new Promise((r) => setTimeout(r, 30));
+      const pixels = detectionPixels(photo, rotation);
+      const found = await detectPins(pixels, { method: m, sensitivity: s }, {
+        signal: controller.signal,
+        onStage: setProgress,
+      });
+      // Replacing the boxes is one undo step, so earlier edits can come back
+      commit(fromDetected(found.boxes));
+      setLastRun({ found: found.boxes.length, ms: found.ms, tooMany: found.tooMany });
+      setStage('results');
+    } catch (error) {
+      if (!(error instanceof DetectCancelled)) {
+        toast.error(error instanceof Error ? error.message : 'Detection failed');
+      }
+      setStage(before === 'results' ? 'results' : 'preview');
+    } finally {
+      abortRef.current = null;
+    }
+  };
+
+  // No pins found, or detection isn't working: mark them all by hand
+  const markByHand = () => {
+    setStage('results');
+    setMode('add');
+  };
+
+  const reset = () => {
+    abortRef.current?.abort();
+    cutCancel.current = true;
+    dropCrops(); // also forgets which pins were sent
+    setPhoto(null);
+    setPreview(null);
+    setBoxes([]);
+    setHistory([]);
+    setSelectedId(null);
+    setLastRun(null);
+    setStage('pick');
+  };
+
+  // ---- Editor callbacks ----------------------------------------------------
+
+  const onAddAt = (x: number, y: number) => {
+    const size = typicalSize(boxes);
+    const added = addBox(boxes, x, y, size.w, size.h);
+    commit(added.list);
+    setSelectedId(added.id);
+    setMode('select'); // one box per tap of "Add a pin"; adjust it next
+  };
+
+  const onTapBox = (id: string) => {
+    if (mode === 'merge' && selectedId && id !== selectedId) {
+      commit(mergeBoxes(boxes, selectedId, id));
+      setMode('select');
+    }
+  };
+
+  // ---- Pin images ----------------------------------------------------------
+
+  // Cuts every box from the original photo at full resolution, one at a
+  // time (keeps memory low on phones). Keeps each pin's tick and turn.
+  const cutAll = async (pad = padding) => {
+    if (!photo) return;
+    const live = boxes.filter((b) => !b.removed);
+    const before = new Map(cropsRef.current.map((c) => [c.boxId, c]));
+    setSelectedId(null);
+    setMode('select');
+    setStage('cutting');
+    setCutDone(0);
+    cutCancel.current = false;
+    const made: Crop[] = [];
+    try {
+      for (const b of live) {
+        if (cutCancel.current) break;
+        const old = before.get(b.id);
+        const turn = old?.turn ?? 0;
+        const image = await cropBox(photo, rotation, b, pad, turn);
+        made.push({
+          boxId: b.id,
+          url: URL.createObjectURL(image.blob),
+          blob: image.blob,
+          width: image.width,
+          height: image.height,
+          turn,
+          selected: old?.selected ?? true,
+          sent: old?.sent ?? false,
+          source: b.source,
+          flagged: !!b.flag,
+        });
+        setCutDone(made.length);
+        await new Promise((r) => setTimeout(r, 0)); // let the page update
+      }
+    } catch (error) {
+      made.forEach((c) => URL.revokeObjectURL(c.url));
+      toast.error(error instanceof Error ? error.message : 'Could not cut the pin images');
+      setStage('results');
+      return;
+    }
+    if (cutCancel.current) {
+      made.forEach((c) => URL.revokeObjectURL(c.url));
+      setStage('results');
+      return;
+    }
+    dropCrops();
+    cropsRef.current = made;
+    setCrops(made);
+    setStage('crops');
+  };
+
+  const changePadding = (pad: number) => {
+    setPadding(pad);
+    cutAll(pad);
+  };
+
+  const updateCrop = (boxId: string, patch: Partial<Crop>) =>
+    setCrops((cs) => cs.map((c) => (c.boxId === boxId ? { ...c, ...patch } : c)));
+
+  const turnCrop = async (boxId: string) => {
+    const crop = crops.find((c) => c.boxId === boxId);
+    const box = boxes.find((b) => b.id === boxId);
+    if (!photo || !crop || !box) return;
+    const turn = ((crop.turn + 90) % 360) as Rotation;
+    try {
+      const image = await cropBox(photo, rotation, box, padding, turn);
+      URL.revokeObjectURL(crop.url);
+      updateCrop(boxId, { turn, blob: image.blob, url: URL.createObjectURL(image.blob), width: image.width, height: image.height });
+    } catch {
+      toast.error('Could not turn this pin image');
+    }
+  };
+
+  // Removing a pin image removes its box too (Undo in the editor restores it)
+  const removeCrop = (boxId: string) => {
+    commit(setRemoved(boxes, boxId, true));
+    const crop = crops.find((c) => c.boxId === boxId);
+    if (crop) URL.revokeObjectURL(crop.url);
+    setCrops((cs) => cs.filter((c) => c.boxId !== boxId));
+  };
+
+  // Back to the photo with that pin's box selected
+  const editCrop = (boxId: string) => {
+    setStage('results');
+    setMode('select');
+    setSelectedId(boxId);
+  };
+
+  const selectAll = (selected: boolean) => setCrops((cs) => cs.map((c) => ({ ...c, selected })));
+
+  // Hands the ticked pin images (up to one round) to Add many, as JPEG
+  // files with labels, then marks them sent and unticks them so the next
+  // round continues with the rest
+  const continueToAddMany = () => {
+    const ticked = crops.filter((c) => c.selected);
+    const round = ticked.slice(0, maxPerRound);
+    if (round.length === 0) return;
+    const number = (c: Crop) => crops.indexOf(c) + 1;
+    const files = round.map((c) => new File([c.blob], `board-pin-${number(c)}.jpg`, { type: 'image/jpeg' }));
+    const labels = round.map((c) => `Board pin ${number(c)}`);
+    const sentIds = new Set(round.map((c) => c.boxId));
+    setCrops((cs) => cs.map((c) => (sentIds.has(c.boxId) ? { ...c, selected: false, sent: true } : c)));
+    onContinue(files, labels);
+  };
+
+  const busy = stage === 'detecting' || stage === 'opening';
+  const selectedCount = crops.filter((c) => c.selected).length;
+  const sentCount = crops.filter((c) => c.sent).length;
+  const counts = summarize(boxes);
+  const editing = stage === 'results';
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="font-heading text-2xl font-bold text-primary">Bulk Pin Scanner</h2>
+        <p className="mt-1 text-muted-foreground">
+          Photograph an entire pin board and automatically extract individual pins into your collection or
+          the MagicPinTrader catalog.
+        </p>
+        <p className="mt-2 flex items-start gap-1.5 text-sm text-muted-foreground">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          Your board photo is processed on this device and is never uploaded. Only the single-pin images you
+          choose to add are uploaded, when you tap Add.
+        </p>
+      </div>
+
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden"
+        onChange={(e) => handleFile(e.target.files)} />
+      <input ref={libraryRef} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" className="hidden"
+        onChange={(e) => handleFile(e.target.files)} />
+
+      {(stage === 'pick' || stage === 'opening') && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Button onClick={() => cameraRef.current?.click()} disabled={busy}
+            className="h-20 text-base bg-secondary text-secondary-foreground hover:bg-accent">
+            <Camera className="mr-2 h-5 w-5" /> Take a photo
+          </Button>
+          <Button onClick={() => libraryRef.current?.click()} disabled={busy} variant="outline" className="h-20 text-base">
+            {stage === 'opening' ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ImageIcon className="mr-2 h-5 w-5" />}
+            Choose an existing photo
+          </Button>
+          <p className="text-sm text-muted-foreground sm:col-span-2">
+            Tips: shoot straight on, with the board in the middle of the photo, even light and no glare. For very
+            large boards, photograph them in sections of about 20–30 pins for sharper pin images.
+          </p>
+        </div>
+      )}
+
+      {photo && preview && (stage === 'preview' || stage === 'detecting' || stage === 'results') && (
+        <>
+          {/* View controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => rotate(-90)} disabled={busy} aria-label="Rotate left">
+              <RotateCcw className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => rotate(90)} disabled={busy} aria-label="Rotate right">
+              <RotateCw className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setZoom(zoomOut(zoom))}
+              disabled={zoom <= MIN_ZOOM + 0.01} aria-label="Zoom out">
+              <ZoomOut className="h-4 w-4" />
+            </Button>
+            <span className="w-10 text-center text-sm tabular-nums">{Math.round(zoom * 100)}%</span>
+            <Button size="sm" variant="outline" onClick={() => setZoom(zoomIn(zoom))}
+              disabled={zoom >= MAX_ZOOM - 0.01} aria-label="Zoom in">
+              <ZoomIn className="h-4 w-4" />
+            </Button>
+            {editing && (
+              <Button size="sm" variant="outline" onClick={undo} disabled={history.length === 0} className="ml-auto">
+                <Undo2 className="mr-1 h-4 w-4" /> Undo
+              </Button>
+            )}
+          </div>
+
+          {/* Edit toolbar: above the photo so it stays in reach on a phone */}
+          {editing && (
+            <div className="flex min-h-9 flex-wrap items-center gap-2 text-sm">
+              {mode === 'add' ? (
+                <>
+                  <span className="font-medium text-primary">Tap the photo where a pin was missed.</span>
+                  <Button size="sm" variant="ghost" onClick={() => setMode('select')}>Cancel</Button>
+                </>
+              ) : mode === 'merge' ? (
+                <>
+                  <span className="font-medium text-primary">Tap the box to join with the selected one.</span>
+                  <Button size="sm" variant="ghost" onClick={() => setMode('select')}>Cancel</Button>
+                </>
+              ) : selected ? (
+                selected.removed ? (
+                  <Button size="sm" variant="outline" onClick={() => commit(setRemoved(boxes, selected.id, false))}>
+                    <Undo className="mr-1 h-4 w-4" /> Restore
+                  </Button>
+                ) : (
+                  <>
+                    <Button size="sm" variant="outline" onClick={removeSelected}>
+                      <Trash2 className="mr-1 h-4 w-4" /> Remove
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => {
+                      const r = splitBox(boxes, selected.id);
+                      commit(r.list);
+                      setSelectedId(r.id);
+                    }}>
+                      <SplitSquareHorizontal className="mr-1 h-4 w-4" /> Split in two
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setMode('merge')}>
+                      <Combine className="mr-1 h-4 w-4" /> Join with…
+                    </Button>
+                    {selected.flag && (
+                      <Button size="sm" variant="outline" onClick={() => commit(confirmBox(boxes, selected.id))}>
+                        <Check className="mr-1 h-4 w-4" /> Looks right
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>Done</Button>
+                  </>
+                )
+              ) : (
+                <>
+                  <Button size="sm" onClick={() => setMode('add')}
+                    className="bg-secondary text-secondary-foreground hover:bg-accent">
+                    <Plus className="mr-1 h-4 w-4" /> Add a pin
+                  </Button>
+                  <span className="text-muted-foreground">Tap a box to move, resize, remove, split or join it.</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Also shown before detection (no boxes yet), so pinch zoom works there too */}
+          <BoxEditor
+            image={preview}
+            zoom={zoom}
+            onZoom={setZoom}
+            boxes={boxes}
+            selectedId={editing ? selectedId : null}
+            mode={editing ? mode : 'select'}
+            onSelect={editing ? setSelectedId : () => {}}
+            onTapBox={onTapBox}
+            onAddAt={onAddAt}
+            begin={begin}
+            onChange={setBoxes}
+          />
+
+          {stage === 'detecting' && (
+            <Card className="border-border bg-card">
+              <CardContent className="flex items-center gap-3 p-4 text-sm">
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span className="flex-1">{STAGE_TEXT[progress]}</span>
+                <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()}>
+                  <X className="mr-1 h-4 w-4" /> Cancel
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
+          {editing && (
+            <Card className="border-border bg-card">
+              <CardContent className="space-y-2 p-4 text-sm">
+                <p className="text-base font-medium">
+                  {counts.pins === 1 ? '1 pin marked' : `${counts.pins} pins marked`}
+                </p>
+                <p className="text-muted-foreground">
+                  {lastRun && `${lastRun.found} found automatically (${(lastRun.ms / 1000).toFixed(1)} s)`}
+                  {counts.added > 0 && ` · ${counts.added} added or adjusted by you`}
+                  {counts.removed > 0 && ` · ${counts.removed} removed`}
+                </p>
+                {counts.toCheck > 0 && (
+                  <p className="text-rose-600">
+                    {counts.toCheck === 1 ? '1 box is' : `${counts.toCheck} boxes are`} much bigger than the others
+                    (dashed red). Check each: it may be one big pin, several pins run together (Split in two), or
+                    background (Remove).
+                  </p>
+                )}
+                {lastRun && lastRun.found === 0 && (
+                  <p className="text-muted-foreground">
+                    No pins stood out from the background. Try another method or More below, or use Add a pin to
+                    mark them yourself.
+                  </p>
+                )}
+                {lastRun?.tooMany && (
+                  <p className="text-muted-foreground">
+                    This photo has a lot of shapes, so only the most pin-like 200 are shown. Photographing the board
+                    in sections will work better.
+                  </p>
+                )}
+                <Button onClick={() => cutAll()} disabled={counts.pins === 0}
+                  className="bg-secondary text-secondary-foreground hover:bg-accent">
+                  <Scissors className="mr-2 h-4 w-4" /> Cut pin images ({counts.pins})
+                </Button>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground">
+                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-secondary align-middle" />Found</span>
+                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-sky-400 align-middle" />Added or adjusted by you</span>
+                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-dashed border-rose-500 align-middle" />Check this one</span>
+                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-dashed border-gray-400 bg-black/30 align-middle" />Removed (tap to restore)</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {(stage === 'preview' || stage === 'results') && (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium">What&apos;s in the photo?</p>
+                <div className="flex flex-wrap gap-2">
+                  {DETECT_METHODS.map((m) => (
+                    <Button key={m.id} size="sm" variant={method === m.id ? 'default' : 'outline'} title={m.hint}
+                      onClick={() => {
+                        // Each method starts at its own best-measured sensitivity
+                        if (stage === 'results') findPins(m.id, m.defaultSensitivity);
+                        else {
+                          setMethod(m.id);
+                          setSensitivity(m.defaultSensitivity);
+                        }
+                      }}>
+                      {m.label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">{DETECT_METHODS.find((m) => m.id === method)?.hint}</p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-medium">How many to look for</p>
+                <div className="flex flex-wrap gap-2">
+                  {SENSITIVITIES.map((s) => (
+                    <Button key={s.id} size="sm" variant={sensitivity === s.id ? 'default' : 'outline'}
+                      onClick={() => (stage === 'results' ? findPins(method, s.id) : setSensitivity(s.id))}>
+                      {s.label}
+                    </Button>
+                  ))}
+                </div>
+                {stage === 'results' && (
+                  <p className="text-xs text-muted-foreground">
+                    Changing these finds pins again and replaces the boxes. Undo brings your edits back.
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => findPins()} className="bg-secondary text-secondary-foreground hover:bg-accent">
+                  <ScanSearch className="mr-2 h-4 w-4" /> {stage === 'results' ? 'Find pins again' : 'Find pins'}
+                </Button>
+                {stage === 'preview' && (
+                  <Button variant="outline" onClick={markByHand}>Mark pins by hand</Button>
+                )}
+                <Button variant="outline" onClick={() => libraryRef.current?.click()}>Use a different photo</Button>
+                <Button variant="ghost" onClick={reset}>Start over</Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {stage === 'cutting' && (
+        <Card className="border-border bg-card">
+          <CardContent className="flex items-center gap-3 p-4 text-sm">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            <span className="flex-1">
+              Generating individual images… {cutDone} of {boxes.filter((b) => !b.removed).length}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => (cutCancel.current = true)}>
+              <X className="mr-1 h-4 w-4" /> Cancel
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {stage === 'crops' && (
+        <div className="space-y-4">
+          <Card className="border-border bg-card">
+            <CardContent className="space-y-3 p-4 text-sm">
+              <p className="text-base font-medium">Ready for review</p>
+              <p>
+                {crops.length} {crops.length === 1 ? 'pin' : 'pins'} detected.{' '}
+                <strong>{crops.filter((c) => c.selected).length} selected for import.</strong>{' '}
+                {crops.filter((c) => !c.selected).length} excluded.
+                {sentCount > 0 && ` ${sentCount} already sent to Add many.`}
+              </p>
+              <p className="text-muted-foreground">
+                Each image is cut from your original photo at full resolution and stays on this device. Untick any
+                you don&apos;t want; tap an image to see it larger.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => selectAll(true)}>Select all</Button>
+                <Button size="sm" variant="outline" onClick={() => selectAll(false)}>Select none</Button>
+                <span className="ml-auto flex flex-wrap items-center gap-1">
+                  <span className="text-muted-foreground">Space around each pin:</span>
+                  {PADDINGS.map((p) => (
+                    <Button key={p} size="sm" variant={Math.abs(padding - p) < 0.001 ? 'default' : 'outline'}
+                      onClick={() => changePadding(p)} className="h-8 px-2">
+                      {Math.round(p * 100)}%
+                    </Button>
+                  ))}
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+
+          <CropGallery
+            crops={crops}
+            onToggle={(id) => updateCrop(id, { selected: !crops.find((c) => c.boxId === id)?.selected })}
+            onTurn={turnCrop}
+            onEdit={editCrop}
+            onRemove={removeCrop}
+          />
+
+          <div className="flex flex-wrap gap-3">
+            <Button onClick={continueToAddMany} disabled={selectedCount === 0}
+              className="bg-secondary text-secondary-foreground hover:bg-accent">
+              {selectedCount > maxPerRound
+                ? `Continue with the first ${maxPerRound} of ${selectedCount}`
+                : `Continue to Add many (${selectedCount})`}
+            </Button>
+            <Button variant="outline" onClick={() => setStage('results')}>Back to the boxes</Button>
+            <Button variant="ghost" onClick={reset}>Start over</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Next, each pin is checked against the catalog on this device, and you choose what to do with it: add it
+            to your collection or wishlist, or submit it as a new catalog pin for review. Nothing is uploaded until
+            you tap Add all there.
+            {selectedCount > maxPerRound &&
+              ` Pins go ${maxPerRound} at a time (the hourly limit for new pins is 60); this board and its pins stay here for the next round.`}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

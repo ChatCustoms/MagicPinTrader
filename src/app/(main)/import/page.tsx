@@ -5,8 +5,11 @@
 // nothing is uploaded until "Add all". Then, per row:
 //   - an existing pin → added to the collection (or wishlist)
 //   - a new pin      → photo uploaded, pending pin created (blank title →
-//                      "Unnamed pin"), its fingerprint saved from step 1
+//                      "Unnamed pin"), its fingerprint saved from step 1;
+//                      added to the collection or wishlist, or neither
+//                      ("Catalog only": a contribution to the catalog)
 //   - skip           → nothing
+// The Bulk Pin Scanner (one photo of a whole board) is the other mode here.
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -19,6 +22,7 @@ import { fingerprint, loadMatcher } from '@/lib/clip';
 import { FINGERPRINT_MODEL } from '@/lib/fingerprint';
 import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 import { UNNAMED_PIN_TITLE } from '@/lib/unnamed-pin';
+import { BulkPinScanner } from '@/components/scanner/bulk-pin-scanner';
 
 const MAX_PHOTOS = 20;
 // Matching only narrows the choices: the user picks by looking at the
@@ -43,11 +47,21 @@ interface Match {
 // 'same': same pin as an earlier photo in this batch, so nothing to add
 type Choice = 'existing' | 'new' | 'same' | 'skip';
 type RowStatus = 'ready' | 'working' | 'done' | 'error';
+// CATALOG: a new pin submitted without adding it to the collection or
+// wishlist. Only offered for new pins: for an existing pin it would do nothing.
+type Kind = 'OWNED' | 'WISHLIST' | 'CATALOG';
+
+const KIND_LABEL: Record<Kind, string> = {
+  OWNED: 'I have it',
+  WISHLIST: 'Wishlist',
+  CATALOG: 'Catalog only',
+};
 
 interface Row {
   key: string;
   file: File;
   preview: string;
+  label?: string; // e.g. "Board pin 3" for images from the Bulk Pin Scanner
   embedding?: number[];
   matches: Match[];
   // The most similar earlier photo in the batch, if alike enough to mention
@@ -55,7 +69,7 @@ interface Row {
   choice: Choice;
   pinId?: string; // for 'existing'
   title: string; // for 'new'
-  kind: 'OWNED' | 'WISHLIST';
+  kind: Kind;
   status: RowStatus;
   message?: string;
   // Progress kept across retries so nothing is done twice
@@ -81,9 +95,11 @@ function cosine(a: number[], b: number[]) {
 }
 
 type Stage = 'pick' | 'checking' | 'review' | 'saving' | 'finished';
+type Mode = 'photos' | 'scanner';
 
 export default function AddManyPage() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<Mode>('photos');
   const [stage, setStage] = useState<Stage>('pick');
   const [rows, setRows] = useState<Row[]>([]);
   const [checked, setChecked] = useState(0);
@@ -114,7 +130,9 @@ export default function AddManyPage() {
     setStage('pick');
   };
 
-  const handleFiles = async (list: FileList | null) => {
+  // Photos from the file picker, or pin images handed over by the Bulk Pin
+  // Scanner (with labels saying which pin of the board each one is)
+  const handleFiles = async (list: FileList | File[] | null, labels?: string[]) => {
     const files = Array.from(list ?? []).filter((f) => f.type.startsWith('image/'));
     if (inputRef.current) inputRef.current.value = '';
     if (files.length === 0) return;
@@ -127,6 +145,7 @@ export default function AddManyPage() {
       key: `${Date.now()}-${i}`,
       file,
       preview: URL.createObjectURL(file),
+      label: labels?.[i],
       matches: [],
       choice: 'new',
       title: '',
@@ -204,7 +223,7 @@ export default function AddManyPage() {
           return;
         }
         if (!res.ok) throw new Error(data.error || 'Could not add it to your collection');
-        update(row.key, { status: 'done', message: row.kind === 'OWNED' ? 'Added to your collection' : 'Added to your wishlist' });
+        update(row.key, { status: 'done', message: row.kind === 'WISHLIST' ? 'Added to your wishlist' : 'Added to your collection' });
         return;
       }
 
@@ -224,7 +243,7 @@ export default function AddManyPage() {
           body: JSON.stringify({
             title: row.title.trim() || UNNAMED_PIN_TITLE,
             photoUrls: [url],
-            item: { kind: row.kind },
+            ...(row.kind === 'CATALOG' ? { catalogOnly: true } : { item: { kind: row.kind } }),
             confirmNotDuplicate: true,
           }),
         });
@@ -245,11 +264,12 @@ export default function AddManyPage() {
         });
         matchable = res.ok;
       }
+      const note = row.kind === 'CATALOG' ? ' (not added to your collection)' : '';
       update(row.key, {
         status: 'done',
         message: matchable
-          ? 'New pin added for review'
-          : "New pin added for review. Open it to make its photo matchable.",
+          ? `New pin added for review${note}`
+          : `New pin added for review${note}. Open it to make its photo matchable.`,
       });
     } catch (error) {
       update(row.key, {
@@ -269,6 +289,7 @@ export default function AddManyPage() {
     setStage('finished');
   };
 
+  const nameOf = (i: number) => rows[i]?.label ?? `Photo ${i + 1}`;
   const toAdd = rows.filter(needsSaving).length;
   const failed = rows.filter((r) => r.status === 'error').length;
   const locked = stage === 'saving' || stage === 'finished';
@@ -277,16 +298,40 @@ export default function AddManyPage() {
     <div className="max-w-3xl mx-auto space-y-6">
       <div>
         <h1 className="font-heading text-3xl md:text-4xl font-bold text-primary">Add many pins</h1>
-        <p className="text-muted-foreground mt-2">
+        {mode === 'photos' && <p className="text-muted-foreground mt-2">
           Choose up to {MAX_PHOTOS} photos, one pin per photo. Each is checked against the catalog on
           this device first; nothing is uploaded until you tap Add all. New pins can be named later.
-        </p>
+        </p>}
+      </div>
+
+      {stage === 'pick' && (
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-card p-1" role="tablist">
+          {([['photos', 'One pin per photo'], ['scanner', 'Bulk Pin Scanner']] as const).map(([m, label]) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+              className={`rounded-md px-3 py-2 text-sm font-medium ${
+                mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'
+              }`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Kept mounted (only hidden) while its pins go through the steps
+          below, so the board, boxes and pin images are still there for the
+          next round */}
+      <div className={stage === 'pick' && mode === 'scanner' ? '' : 'hidden'}>
+        <BulkPinScanner
+          active={stage === 'pick' && mode === 'scanner'}
+          maxPerRound={MAX_PHOTOS}
+          onContinue={(files, labels) => handleFiles(files, labels)}
+        />
       </div>
 
       <input ref={inputRef} type="file" accept="image/*" multiple className="hidden"
         onChange={(e) => handleFiles(e.target.files)} />
 
-      {stage === 'pick' && (
+      {stage === 'pick' && mode === 'photos' && (
         <Button onClick={() => inputRef.current?.click()}
           className="h-20 w-full text-base bg-secondary text-secondary-foreground hover:bg-accent">
           <Images className="mr-2 h-5 w-5" /> Choose photos
@@ -314,10 +359,10 @@ export default function AddManyPage() {
               <Card key={row.key} className="border-border bg-card">
                 <CardContent className="flex gap-4 p-4">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={row.preview} alt={`Photo ${i + 1}`} className="h-20 w-20 shrink-0 rounded-md object-cover" />
+                  <img src={row.preview} alt={nameOf(i)} className="h-20 w-20 shrink-0 rounded-md object-cover" />
                   <div className="min-w-0 flex-1 space-y-2 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">Photo {i + 1}</span>
+                      <span className="font-medium">{nameOf(i)}</span>
                       {row.status === 'working' && <Loader2 className="h-4 w-4 animate-spin" />}
                       {row.status === 'done' && <CheckCircle className="h-4 w-4 text-green-600" />}
                       {row.status === 'error' && <XCircle className="h-4 w-4 text-red-600" />}
@@ -334,7 +379,11 @@ export default function AddManyPage() {
                             return (
                               <ChoiceTile key={m.pin.id} disabled={locked}
                                 selected={row.choice === 'existing' && row.pinId === m.pin.id}
-                                onClick={() => update(row.key, { choice: 'existing', pinId: m.pin.id })}
+                                onClick={() => update(row.key, {
+                                  choice: 'existing',
+                                  pinId: m.pin.id,
+                                  ...(row.kind === 'CATALOG' && { kind: 'OWNED' as const }),
+                                })}
                                 image={m.pin.photos[0]?.url}
                                 label={m.pin.title}
                                 note={`${Math.round(m.similarity * 100)}%${owned ? ' · you have it' : ''}`} />
@@ -345,7 +394,7 @@ export default function AddManyPage() {
                               selected={row.choice === 'same'}
                               onClick={() => update(row.key, { choice: 'same' })}
                               image={rows[row.nearest.index]?.preview}
-                              label={`Same pin as photo ${row.nearest.index + 1}`}
+                              label={`Same pin as ${nameOf(row.nearest.index).toLowerCase()}`}
                               note={`${Math.round(row.nearest.similarity * 100)}%`} />
                           )}
                           <ChoiceTile disabled={locked} selected={row.choice === 'new'}
@@ -365,7 +414,7 @@ export default function AddManyPage() {
                           </p>
                         )}
                         {row.choice === 'same' && row.nearest && (
-                          <p className="text-muted-foreground">Nothing to add: photo {row.nearest.index + 1} covers it.</p>
+                          <p className="text-muted-foreground">Nothing to add: {nameOf(row.nearest.index).toLowerCase()} covers it.</p>
                         )}
 
                         {row.choice === 'new' && (
@@ -379,12 +428,12 @@ export default function AddManyPage() {
                         )}
 
                         {needsSaving(row) && (
-                          <div className="flex gap-4">
-                            {(['OWNED', 'WISHLIST'] as const).map((k) => (
+                          <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            {(row.choice === 'new' ? (['OWNED', 'WISHLIST', 'CATALOG'] as const) : (['OWNED', 'WISHLIST'] as const)).map((k) => (
                               <label key={k} className="flex items-center gap-1.5">
                                 <input type="radio" name={`kind-${row.key}`} checked={row.kind === k}
                                   disabled={locked} onChange={() => update(row.key, { kind: k })} />
-                                {k === 'OWNED' ? 'I have it' : 'Wishlist'}
+                                {KIND_LABEL[k]}
                               </label>
                             ))}
                           </div>
@@ -424,7 +473,9 @@ export default function AddManyPage() {
             <span>{failed > 0 ? `Done, but ${failed} photo(s) failed. Use Retry on them.` : 'All done.'}</span>
             <div className="flex gap-2">
               <Button asChild size="sm" variant="outline"><Link href="/pins">My Collection</Link></Button>
-              <Button size="sm" variant="outline" onClick={reset}>Add more</Button>
+              <Button size="sm" variant="outline" onClick={reset}>
+                {mode === 'scanner' ? 'Back to the board' : 'Add more'}
+              </Button>
             </div>
           </CardContent>
         </Card>

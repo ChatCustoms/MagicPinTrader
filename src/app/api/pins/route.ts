@@ -410,8 +410,13 @@ export async function POST(req: NextRequest) {
     // Created in the same write as the pin, so a submitted pin is always
     // in its submitter's collection (or wishlist)
     // ----------------------------------------
+    // ("Catalog only" from Add many skips it: the pin is still pending and
+    // its submitter can still see and edit it, as pin-access.ts allows.)
+    if (data.catalogOnly && data.item) {
+      return NextResponse.json({ error: 'A catalog-only pin cannot include a collection item' }, { status: 400 });
+    }
     const item = data.item ?? { kind: 'OWNED' as const, quantity: 1 };
-    createData.collectionItems = {
+    if (!data.catalogOnly) createData.collectionItems = {
       create: {
         userId: session.user.id,
         kind: item.kind,

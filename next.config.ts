@@ -44,7 +44,32 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Bulk Pin Scanner worker files (public/scanner/). OpenCV.js uses
+      // new Function() when it starts, so its worker needs 'unsafe-eval'.
+      // A worker started from a URL gets the policy of its own response,
+      // so this applies only inside the worker, never to pages, and the
+      // worker may load scripts from this site only and make no network
+      // requests. connect-src data: only lets OpenCV read the WebAssembly
+      // embedded in its own file (otherwise it logs errors and falls back to
+      // a slower load). Later rules override earlier ones per header.
+      {
+        source: "/scanner/:path*",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src data:",
+          },
+        ],
+      },
+      // The OpenCV file name carries its version, so browsers may keep it
+      // for a year instead of re-checking it on every scan
+      {
+        source: "/scanner/opencv-4.12.0.js",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+    ];
   },
 };
 

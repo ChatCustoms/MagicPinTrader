@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored, unmodified OpenCV.js build (Bulk Pin Scanner)
+    "public/scanner/opencv-*.js",
   ]),
 ]);
 
