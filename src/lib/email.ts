@@ -176,3 +176,30 @@ export async function sendAlreadyRegisteredEmail(email: string) {
     )
   );
 }
+
+// For anything a user typed (names, pin titles) that goes into an email
+export function escapeHtml(text: string) {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+// Trade alerts. `paragraphs` must already be escaped (escapeHtml) where they
+// contain user text; `subject` is plain text (line breaks are removed).
+export async function sendTradeEmail(
+  email: string,
+  subject: string,
+  heading: string,
+  paragraphs: string[],
+  button: { label: string; url: string }
+) {
+  const settings = `${getAppUrl()}/profile`;
+  return send(
+    email,
+    `${subject.replace(/[\r\n]+/g, ' ').slice(0, 150)} - MagicPinTrader`,
+    layout(heading, [
+      ...paragraphs,
+      `<span style="color: #666; font-size: 13px;">You can turn these emails off any time under Trading in your <a href="${settings}" style="color: #1a1a2e;">profile</a>.</span>`,
+    ], button)
+  );
+}
+
+export const appUrl = getAppUrl;

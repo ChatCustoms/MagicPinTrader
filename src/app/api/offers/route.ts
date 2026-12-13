@@ -1,10 +1,11 @@
 // GET  /api/offers  - my trade offers (sent and received) + how many need me
 // POST /api/offers  - make an offer (or counter-offer). Rules: src/lib/trade-offers.ts
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { auth } from '@/lib/auth';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { alertNewOffer } from '@/lib/trade-alerts';
 import { createOffer, createOfferSchema, listOffers, offersNeedingMe, OfferError } from '@/lib/trade-offers';
 
 export async function GET() {
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid offer' }, { status: 400 });
     }
     const offer = await createOffer(session.user.id, parsed.data);
+    after(() => alertNewOffer(offer.id));
     return NextResponse.json(offer, { status: 201 });
   } catch (error) {
     if (error instanceof OfferError) return NextResponse.json({ error: error.message }, { status: error.status });

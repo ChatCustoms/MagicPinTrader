@@ -1,9 +1,10 @@
 // POST /api/offers/[id]/messages - { body } add a message to an offer's thread
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { auth } from '@/lib/auth';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { alertNewMessage } from '@/lib/trade-alerts';
 import { addMessage, messageSchema, OfferError } from '@/lib/trade-offers';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -20,7 +21,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid message' }, { status: 400 });
     }
     const { id } = await params;
-    return NextResponse.json(await addMessage(session.user.id, id, parsed.data.body), { status: 201 });
+    const message = await addMessage(session.user.id, id, parsed.data.body);
+    const me = session.user.id;
+    after(() => alertNewMessage(id, me));
+    return NextResponse.json(message, { status: 201 });
   } catch (error) {
     if (error instanceof OfferError) return NextResponse.json({ error: error.message }, { status: error.status });
     logError('Error sending offer message', error);

@@ -221,7 +221,7 @@ export default function LandingPage() {
               </Button>
 
               {/* Secondary CTA - Sign In (outline button) */}
-              <Button asChild size="lg" variant="outline" className="border-primary-foreground text-primary-foreground hover:bg-primary-foreground/10">
+              <Button asChild size="lg" variant="outline" className="border-primary-foreground text-black hover:bg-white/90 hover:text-black">
                 <Link href="/auth/signin">
                   <LogIn className="mr-2 h-5 w-5" />
                   Sign In

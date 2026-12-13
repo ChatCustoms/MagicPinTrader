@@ -25,9 +25,12 @@ export async function rateLimit(
   const retryAfterSeconds = Math.ceil((expiresAt.getTime() - now) / 1000);
 
   try {
+    // "expiresAt" has no time zone and Prisma reads it as UTC, so store UTC
+    // explicitly (otherwise a database not set to UTC would shift it and the
+    // cleanup below would delete live counters)
     const rows = await prisma.$queryRaw<{ count: number }[]>`
       INSERT INTO "RateLimit" ("key", "count", "expiresAt")
-      VALUES (${key}, 1, ${expiresAt})
+      VALUES (${key}, 1, (${expiresAt}::timestamptz AT TIME ZONE 'UTC'))
       ON CONFLICT ("key") DO UPDATE SET "count" = "RateLimit"."count" + 1
       RETURNING "count"`;
 

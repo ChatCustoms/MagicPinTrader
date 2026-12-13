@@ -15,6 +15,9 @@ const updateProfileSchema = z.object({
   profileImage: z.string().nullable().optional(),
   // Let traders see my wishlist on their Matches tab
   shareWishlist: z.boolean().optional(),
+  // Trade offer emails (on by default) and the daily matches email (opt-in)
+  emailAlerts: z.boolean().optional(),
+  matchDigest: z.boolean().optional(),
 });
 
 // GET /api/profile - Get current user profile
@@ -35,6 +38,8 @@ export async function GET(req: NextRequest) {
         role: true,
         createdAt: true,
         shareWishlist: true,
+        emailAlerts: true,
+        matchDigest: true,
       },
     });
 
@@ -93,6 +98,9 @@ export async function PATCH(req: NextRequest) {
         ...(data.name !== undefined && { name: data.name }),
         ...(data.profileImage !== undefined && { profileImage: data.profileImage }),
         ...(data.shareWishlist !== undefined && { shareWishlist: data.shareWishlist }),
+        ...(data.emailAlerts !== undefined && { emailAlerts: data.emailAlerts }),
+        // Turning the daily email on starts from now (no backlog of old listings)
+        ...(data.matchDigest !== undefined && { matchDigest: data.matchDigest, ...(data.matchDigest && { matchDigestSentAt: new Date() }) }),
       },
       select: {
         id: true,
@@ -101,6 +109,8 @@ export async function PATCH(req: NextRequest) {
         profileImage: true,
         role: true,
         shareWishlist: true,
+        emailAlerts: true,
+        matchDigest: true,
       },
     });
 

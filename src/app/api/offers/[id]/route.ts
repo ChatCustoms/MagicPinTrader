@@ -1,10 +1,11 @@
 // GET   /api/offers/[id] - one offer with its messages (the two traders only)
 // PATCH /api/offers/[id] - { action: ACCEPT | DECLINE | CANCEL | CONFIRM }
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { auth } from '@/lib/auth';
 import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
+import { alertOfferAccepted } from '@/lib/trade-alerts';
 import { actOnOffer, getOffer, offerActionSchema, OfferError } from '@/lib/trade-offers';
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -33,6 +34,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     const { removedPhotos } = await actOnOffer(session.user.id, id, parsed.data.action);
     // Photos of copies that changed hands and are no longer used
     deleteFilesLater(removedPhotos);
+    if (parsed.data.action === 'ACCEPT') after(() => alertOfferAccepted(id));
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof OfferError) return NextResponse.json({ error: error.message }, { status: error.status });

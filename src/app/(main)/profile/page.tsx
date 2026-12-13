@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShareWishlistSetting } from '@/components/account/share-wishlist-setting';
+import { TradingSettings } from '@/components/account/trading-settings';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -322,7 +322,7 @@ export default function ProfilePage() {
         </Card>
       </form>
 
-      <ShareWishlistSetting />
+      <TradingSettings />
 
       {/* Delete your own account */}
       <Card className="border-red-300 bg-card">

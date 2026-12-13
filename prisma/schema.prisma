@@ -22,6 +22,9 @@ model User {
   passwordChangedAt DateTime? // sessions issued before this are rejected
   emailVerifiedAt   DateTime? // null until the sign-up link is clicked; can't sign in before
   shareWishlist     Boolean   @default(false) // let traders see my wishlist on their Matches tab (opt-in)
+  emailAlerts       Boolean   @default(true) // emails about my trade offers (opt-out)
+  matchDigest       Boolean   @default(false) // daily email of new trade matches (opt-in)
+  matchDigestSentAt DateTime? // when the daily matches email last looked for new listings
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -368,17 +371,20 @@ model EmailVerificationToken {
 // offered). Ownership is checked again on accept and on completion.
 // When both people confirm "Traded", both collections are updated.
 model TradeOffer {
-  id              String           @id @default(cuid())
-  fromUserId      String
-  toUserId        String
-  status          TradeOfferStatus @default(PENDING)
-  counterOfId     String? // the offer this one answers
-  respondedAt     DateTime? // accepted / declined / countered
-  fromConfirmedAt DateTime? // fromUser says the swap happened
-  toConfirmedAt   DateTime? // toUser says the swap happened
-  completedAt     DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id                 String           @id @default(cuid())
+  fromUserId         String
+  toUserId           String
+  status             TradeOfferStatus @default(PENDING)
+  counterOfId        String? // the offer this one answers
+  respondedAt        DateTime? // accepted / declined / countered
+  fromConfirmedAt    DateTime? // fromUser says the swap happened
+  toConfirmedAt      DateTime? // toUser says the swap happened
+  completedAt        DateTime?
+  // Last "new message" email to each side (at most one a day per offer)
+  fromMessageEmailAt DateTime?
+  toMessageEmailAt   DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   fromUser  User             @relation("OffersSent", fields: [fromUserId], references: [id], onDelete: Cascade)
   toUser    User             @relation("OffersReceived", fields: [toUserId], references: [id], onDelete: Cascade)
