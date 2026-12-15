@@ -13,6 +13,7 @@
  * - Tab-based navigation: Pending, Approved, Rejected
  * - View detailed pin information including photos, metadata, and relationships
  * - Approve or reject pending pins with optional notes
+ * - Select several (or all) pending pins and approve or reject them together
  * - Secondary review for rejected pins (restore or permanently delete)
  *
  * WORKFLOW:
@@ -34,6 +35,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportsQueue } from '@/components/moderation/reports-queue';
+import { BulkBar } from '@/components/moderation/bulk-bar';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
@@ -72,6 +74,9 @@ interface Pin {
   moderatedBy?: { id: string; name: string };              // Who moderated this pin
 }
 
+const PAGE_SIZE = 50;
+const BULK_MAX = 100; // most pins the bulk API takes per request
+
 // ============================================
 // MODERATION PAGE COMPONENT
 // ============================================
@@ -105,6 +110,13 @@ export default function ModerationPage() {
     return isUnnamedPin(pin.title) && (!typed || isUnnamedPin(typed));
   };
   const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
+  const [total, setTotal] = useState(0); // pins in this tab, loaded or not
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const pendingPins = activeTab === 'pending' ? pins.filter((p) => p.status === 'PENDING') : [];
+  const selectedPins = pendingPins.filter((p) => selected.has(p.id));
+  const role = session?.user?.role;
 
   // ============================================
   // AUTHORIZATION CHECK
@@ -143,12 +155,13 @@ export default function ModerationPage() {
    */
   useEffect(() => {
     if (status === 'loading') return;
-    if (!session?.user) return;
-    if (session.user.role !== 'MODERATOR' && session.user.role !== 'ADMIN') return;
+    if (role !== 'MODERATOR' && role !== 'ADMIN') return;
 
     // Fetch pins for the active tab (convert to uppercase for API)
     if (activeTab !== 'reports') fetchPins(activeTab.toUpperCase());
-  }, [activeTab, session, status]);
+    // Depends on the role, not the session object: that is replaced whenever
+    // the window regains focus, which would reload the list and lose the selection
+  }, [activeTab, role, status]);
 
   /**
    * Fetches pins from the moderation API endpoint.
@@ -156,12 +169,14 @@ export default function ModerationPage() {
    */
   const fetchPins = async (pinStatus: string) => {
     setLoading(true);
+    setSelected(new Set());
     try {
-      const res = await fetch(`/api/pins/moderate?status=${pinStatus}`);
+      const res = await fetch(`/api/pins/moderate?status=${pinStatus}&limit=${PAGE_SIZE}`);
       if (!res.ok) throw new Error('Failed to fetch pins');
 
       const data = await res.json();
       setPins(data.pins || []);
+      setTotal(data.total ?? 0);
     } catch (error) {
       console.error('Error fetching pins:', error);
       toast.error('Failed to load pins');
@@ -169,6 +184,46 @@ export default function ModerationPage() {
       setLoading(false);
     }
   };
+
+  // Adds the next pins to the list. Handled pins have left the queue, so the
+  // number still shown is where the next page starts.
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/pins/moderate?status=${activeTab.toUpperCase()}&limit=${PAGE_SIZE}&offset=${pins.length}`
+      );
+      if (!res.ok) throw new Error('Failed to fetch pins');
+      const data: { pins: Pin[]; total: number } = await res.json();
+      setPins((prev) => {
+        const have = new Set(prev.map((p) => p.id));
+        return [...prev, ...data.pins.filter((p) => !have.has(p.id))];
+      });
+      setTotal(data.total);
+    } catch (error) {
+      console.error('Error fetching more pins:', error);
+      toast.error('Failed to load more pins');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // Takes handled pins off the list; loads the next ones if it is now empty
+  const removePins = (ids: string[]) => {
+    const gone = new Set(ids);
+    const left = pins.filter((p) => !gone.has(p.id));
+    setPins((prev) => prev.filter((p) => !gone.has(p.id)));
+    setTotal((prev) => Math.max(0, prev - gone.size));
+    setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+    if (left.length === 0 && total > gone.size) fetchPins(activeTab.toUpperCase());
+  };
+
+  const toggleSelected = (pinId: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(pinId)) next.add(pinId);
+      return next;
+    });
 
   // ============================================
   // MODERATION ACTIONS
@@ -203,7 +258,7 @@ export default function ModerationPage() {
       toast.success(data.message);
 
       // Remove moderated pin from current list (it moves to different tab)
-      setPins((prev) => prev.filter((p) => p.id !== pinId));
+      removePins([pinId]);
 
       // Clear notes for this pin
       setModerationNotes((prev) => {
@@ -215,6 +270,52 @@ export default function ModerationPage() {
       console.error('Error moderating pin:', error);
       toast.error(error.message || 'Failed to moderate pin');
     }
+  };
+
+  // Approves or rejects the selected pins. Pins that still need a name are
+  // left in the queue, still selected.
+  const handleBulk = async (action: 'APPROVE' | 'REJECT') => {
+    const batch = action === 'APPROVE' ? selectedPins.filter((p) => !stillUnnamed(p)) : selectedPins;
+    const done: string[] = [];
+    const notPending: string[] = [];
+    let failed = '';
+
+    setBulkBusy(true);
+    try {
+      for (let i = 0; i < batch.length; i += BULK_MAX) {
+        const res = await fetch('/api/pins/moderate/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            pins: batch.slice(i, i + BULK_MAX).map((p) => ({
+              pinId: p.id,
+              notes: moderationNotes[p.id] || undefined,
+              title: action === 'APPROVE' ? nameFor(p.id) : undefined,
+            })),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to moderate pins');
+        done.push(...data.done);
+        notPending.push(...data.notPending);
+      }
+    } catch (error) {
+      console.error('Error moderating pins:', error);
+      failed = error instanceof Error ? error.message : 'Failed to moderate pins';
+    } finally {
+      setBulkBusy(false);
+    }
+
+    // Pins handled before a failure are done, so they leave the list either way
+    if (done.length > 0) {
+      toast.success(
+        `${done.length} ${done.length === 1 ? 'pin' : 'pins'} ${action === 'APPROVE' ? 'approved' : 'rejected'}`
+      );
+    }
+    if (notPending.length > 0) toast.info(`${notPending.length} had already been handled`);
+    if (failed) toast.error(failed);
+    removePins([...done, ...notPending]);
   };
 
   /**
@@ -241,7 +342,7 @@ export default function ModerationPage() {
       }
 
       toast.success('Pin permanently deleted');
-      setPins((prev) => prev.filter((p) => p.id !== pinId));
+      removePins([pinId]);
     } catch (error: any) {
       console.error('Error deleting pin:', error);
       toast.error(error.message || 'Failed to delete pin');
@@ -275,7 +376,7 @@ export default function ModerationPage() {
       }
 
       toast.success('Pin restored and approved');
-      setPins((prev) => prev.filter((p) => p.id !== pinId));
+      removePins([pinId]);
     } catch (error: any) {
       console.error('Error restoring pin:', error);
       toast.error(error.message || 'Failed to restore pin');
@@ -363,6 +464,19 @@ export default function ModerationPage() {
         {activeTab !== 'reports' && (
         <TabsContent value={activeTab} className="space-y-4 mt-6">
 
+          {pendingPins.length > 0 && (
+            <BulkBar
+              shown={pendingPins.length}
+              total={total}
+              selected={selectedPins.length}
+              needName={selectedPins.filter(stillUnnamed).length}
+              busy={bulkBusy}
+              onSelectAll={() => setSelected(new Set(pendingPins.map((p) => p.id)))}
+              onClear={() => setSelected(new Set())}
+              onConfirm={handleBulk}
+            />
+          )}
+
           {/* EMPTY STATE - No pins in this queue */}
           {pins.length === 0 ? (
             <Card>
@@ -376,7 +490,10 @@ export default function ModerationPage() {
 
             /* PIN CARDS - Loop through pins and display cards */
             pins.map((pin) => (
-              <Card key={pin.id} className="overflow-hidden">
+              <Card
+                key={pin.id}
+                className={`overflow-hidden ${selected.has(pin.id) ? 'ring-2 ring-primary' : ''}`}
+              >
 
                 {/* ==========================================
                     PIN CARD HEADER
@@ -384,6 +501,18 @@ export default function ModerationPage() {
                     ========================================== */}
                 <CardHeader>
                   <div className="flex items-start justify-between">
+                    {pin.status === 'PENDING' && (
+                      <label className="-m-2 mr-1 cursor-pointer p-2">
+                        <input
+                          type="checkbox"
+                          className="h-5 w-5"
+                          aria-label={`Select ${pin.title}`}
+                          checked={selected.has(pin.id)}
+                          disabled={bulkBusy}
+                          onChange={() => toggleSelected(pin.id)}
+                        />
+                      </label>
+                    )}
                     <div className="flex-1">
                       <CardTitle className="text-xl">{pin.title}</CardTitle>
                       {/* Metadata badges */}
@@ -652,6 +781,12 @@ export default function ModerationPage() {
                 </CardContent>
               </Card>
             ))
+          )}
+
+          {total > pins.length && (
+            <Button variant="outline" className="w-full" disabled={loadingMore || bulkBusy} onClick={loadMore}>
+              {loadingMore ? 'Loading...' : `Load more (${total - pins.length} left)`}
+            </Button>
           )}
         </TabsContent>
         )}
