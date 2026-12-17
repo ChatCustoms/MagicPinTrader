@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { usePins } from '@/lib/api-hooks';
 import { PinCard } from '@/components/pins/pin-card';
-import { PinFilters } from '@/components/pins/pin-filters';
+import { PinFilters, activeFilterCount } from '@/components/pins/pin-filters';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Plus, Pin } from 'lucide-react';
@@ -19,15 +19,17 @@ export default function CatalogPage() {
   const pins = data?.pins || [];
   const pagination = data?.pagination;
 
-  const handleFilterChange = (key: string, value: string) => {
-    setFilters((prev) => ({
-      ...prev,
-      [key]: value,
-    }));
+  const filtered = activeFilterCount(filters) > 0;
+
+  // A changed filter or sort starts again at page 1: the page you were on may
+  // not exist in the new results
+  const handleFilterChange = (changes: Record<string, string>) => {
+    setFilters((prev) => ({ ...prev, page: '', ...changes }));
   };
 
+  // The sort order isn't a filter, so it stays
   const handleClearFilters = () => {
-    setFilters({});
+    setFilters(({ sortBy = '', sortOrder = '' }) => ({ sortBy, sortOrder }));
   };
 
   return (
@@ -38,7 +40,7 @@ export default function CatalogPage() {
           <h1 className="font-heading text-4xl font-bold text-primary">Pin Catalog</h1>
           <p className="text-muted-foreground mt-2">
             {pagination
-              ? `${pagination.total} pin${pagination.total !== 1 ? 's' : ''} in the catalog`
+              ? `${pagination.total} pin${pagination.total !== 1 ? 's' : ''} ${filtered ? 'found' : 'in the catalog'}`
               : 'Every pin collectors have added'}
           </p>
         </div>
@@ -71,11 +73,11 @@ export default function CatalogPage() {
           <Pin className="mb-4 h-16 w-16 text-muted-foreground" />
           <h3 className="mb-2 text-xl font-heading font-bold text-card-foreground">No pins found</h3>
           <p className="mb-6 text-sm text-muted-foreground">
-            {Object.keys(filters).length > 0
+            {filtered
               ? 'Try adjusting your filters to see more results'
               : 'The catalog is empty. Add the first pin'}
           </p>
-          {Object.keys(filters).length > 0 ? (
+          {filtered ? (
             <Button variant="outline" onClick={handleClearFilters} className="border-primary text-primary hover:bg-primary hover:text-primary-foreground">
               Clear Filters
             </Button>
@@ -121,7 +123,7 @@ export default function CatalogPage() {
               <Button
                 variant="outline"
                 disabled={pagination.page === 1}
-                onClick={() => handleFilterChange('page', String(pagination.page - 1))}
+                onClick={() => handleFilterChange({ page: String(pagination.page - 1) })}
                 className="border-primary text-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-50"
               >
                 Previous
@@ -132,7 +134,7 @@ export default function CatalogPage() {
               <Button
                 variant="outline"
                 disabled={pagination.page === pagination.totalPages}
-                onClick={() => handleFilterChange('page', String(pagination.page + 1))}
+                onClick={() => handleFilterChange({ page: String(pagination.page + 1) })}
                 className="border-primary text-primary hover:bg-primary hover:text-primary-foreground disabled:opacity-50"
               >
                 Next

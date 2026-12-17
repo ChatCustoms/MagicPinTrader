@@ -28,6 +28,17 @@ export function usePins(filters?: Record<string, any>) {
   });
 }
 
+// Years and manufacturers in the catalog, for the filter drop-downs
+export function usePinFilterOptions() {
+  return useQuery<{
+    years: { year: number; count: number }[];
+    manufacturers: { name: string; count: number }[];
+  }>({
+    queryKey: ['pins', 'filter-options'],
+    queryFn: () => fetcher('/api/pins/filters'),
+  });
+}
+
 export function usePin(id: string) {
   return useQuery({
     queryKey: ['pin', id],

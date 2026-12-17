@@ -169,6 +169,7 @@ export const pinFilterSchema = z.object({
   releaseYear: z.number().int().optional(),
   isLimitedEdition: z.boolean().optional(),
   manufacturer: z.string().optional(),
+  mine: z.enum(['owned', 'wishlist', 'notOwned']).optional(),
   franchiseId: z.string().optional(),
   setId: z.string().optional(),
   characterId: z.string().optional(),

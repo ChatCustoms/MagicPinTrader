@@ -34,8 +34,9 @@ import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
  * QUERY PARAMETERS:
  * - search: Text search in title, description, backstampText
  * - releaseYear: Filter by specific year
- * - isLimitedEdition: Filter limited edition pins (true/false)
- * - manufacturer: Filter by manufacturer name
+ * - isLimitedEdition: Limited (true) or open (false) edition pins
+ * - manufacturer: Filter by manufacturer name (whole name, any case)
+ * - mine: 'owned', 'wishlist' or 'notOwned', by the caller's own collection
  * - franchiseId: Filter by franchise ID
  * - setId: Filter by set ID
  * - characterId: Filter by character ID
@@ -72,8 +73,9 @@ export async function GET(req: NextRequest) {
     const filters = pinFilterSchema.parse({
       search: searchParams.get('search') || undefined,
       releaseYear: searchParams.get('releaseYear') ? parseInt(searchParams.get('releaseYear')!) : undefined,
-      isLimitedEdition: searchParams.get('isLimitedEdition') === 'true' ? true : undefined,
+      isLimitedEdition: { true: true, false: false }[searchParams.get('isLimitedEdition') ?? ''],
       manufacturer: searchParams.get('manufacturer') || undefined,
+      mine: searchParams.get('mine') || undefined,
       franchiseId: searchParams.get('franchiseId') || undefined,
       setId: searchParams.get('setId') || undefined,
       characterId: searchParams.get('characterId') || undefined,
@@ -120,9 +122,16 @@ export async function GET(req: NextRequest) {
       where.isLimitedEdition = filters.isLimitedEdition;
     }
 
-    // MANUFACTURER FILTER (case-insensitive partial match)
+    // MANUFACTURER FILTER (case-insensitive)
     if (filters.manufacturer) {
-      where.manufacturer = { contains: filters.manufacturer, mode: 'insensitive' };
+      where.manufacturer = { equals: filters.manufacturer, mode: 'insensitive' };
+    }
+
+    // MY PINS FILTER - the caller's own collection only
+    if (filters.mine) {
+      const kind = filters.mine === 'wishlist' ? 'WISHLIST' : 'OWNED';
+      const match = { userId: session.user.id, kind };
+      where.collectionItems = filters.mine === 'notOwned' ? { none: match } : { some: match };
     }
 
     // FRANCHISE FILTER
@@ -173,7 +182,14 @@ export async function GET(req: NextRequest) {
       where,
       skip,
       take: filters.limit,
-      orderBy: { [filters.sortBy]: filters.sortOrder },
+      // Pins without a year or edition size go last in either direction. The id
+      // settles ties, so a pin can't repeat or go missing between pages.
+      orderBy: [
+        filters.sortBy === 'releaseYear' || filters.sortBy === 'editionSize'
+          ? { [filters.sortBy]: { sort: filters.sortOrder, nulls: 'last' } }
+          : { [filters.sortBy]: filters.sortOrder },
+        { id: 'asc' },
+      ],
       // Include related data for display
       include: {
         photos: {

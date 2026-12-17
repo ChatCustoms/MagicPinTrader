@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createFranchiseSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
+import { visiblePinsWhere } from '@/lib/pin-access';
 
 // GET /api/lookup/franchises
 export async function GET(req: NextRequest) {
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest) {
       orderBy: { name: 'asc' },
       include: {
         _count: {
-          select: { pins: true },
+          // Only pins this viewer can see in the catalog
+          select: { pins: { where: visiblePinsWhere(session.user) } },
         },
       },
     });
