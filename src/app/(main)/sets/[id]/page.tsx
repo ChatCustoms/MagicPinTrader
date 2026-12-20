@@ -9,9 +9,12 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { ArrowLeft, Search, Plus, X, Calendar, Layers, Heart, Check } from 'lucide-react';
+import { ArrowLeft, Search, Plus, X, Calendar, Layers, Heart, Check, Pencil, Globe, MessageSquarePlus } from 'lucide-react';
 import { SetProgress } from '@/components/sets/set-progress';
+import { SetModerationActions } from '@/components/moderation/set-moderation-actions';
+import { ShareButton } from '@/components/community/share-button';
+import { MySetsButton } from '@/components/sets/my-sets-button';
+import { collectPins } from '@/lib/collect-pins';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import Image from 'next/image';
@@ -40,15 +43,27 @@ interface PinSet {
   name: string;
   year: number | null;
   notes: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'NEEDS_REVISION' | 'ARCHIVED';
+  contributor: string | null;
+  moderationNotes?: string | null; // only for the contributor and staff
+  canEdit: boolean;
+  isMine: boolean;
+  inMySets: boolean;
+  myCorrection: { id: string; status: 'PENDING' | 'ACCEPTED' | 'REJECTED'; reviewNotes: string | null } | null;
 }
+
+// What a set that isn't published yet looks like to its contributor (and staff)
+const STATUS_NOTE: Partial<Record<PinSet['status'], { title: string; body: string }>> = {
+  PENDING: { title: 'Waiting for review', body: 'Only you and the moderators can see this set until it is approved. You can still edit it.' },
+  NEEDS_REVISION: { title: 'Changes requested', body: 'A moderator asked for changes. Edit the set and send it back for review.' },
+  REJECTED: { title: 'Not approved', body: 'This set was not approved, so only you and the moderators can see it.' },
+  ARCHIVED: { title: 'Archived', body: 'This set is hidden from everyone.' },
+};
 
 export default function SetDetailPage() {
   const params = useParams();
   const setId = params.id as string;
   const [searchQuery, setSearchQuery] = useState('');
-  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  const [selectedPins, setSelectedPins] = useState<Set<string>>(new Set());
-  const [pinSearchQuery, setPinSearchQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
 
   const queryClient = useQueryClient();
@@ -62,13 +77,13 @@ export default function SetDetailPage() {
   const { data: set, isLoading: setLoading } = useQuery<PinSet>({
     queryKey: ['set', setId],
     queryFn: async () => {
-      const res = await fetch(`/api/lookup/sets`);
+      const res = await fetch(`/api/sets/${setId}`);
+      if (res.status === 404) throw new Error('not found');
       if (!res.ok) throw new Error('Failed to fetch set');
-      const sets = await res.json();
-      const foundSet = sets.find((s: PinSet) => s.id === setId);
-      if (!foundSet) throw new Error('Set not found');
-      return foundSet;
+      return res.json();
     },
+    // a missing (or hidden) set won't appear by asking again
+    retry: (count, error) => error.message !== 'not found' && count < 3,
   });
 
   // Fetch pins in this set
@@ -78,41 +93,6 @@ export default function SetDetailPage() {
       const res = await fetch(`/api/lookup/sets/${setId}/pins`);
       if (!res.ok) throw new Error('Failed to fetch pins');
       return res.json();
-    },
-  });
-
-  // Fetch all available pins for adding
-  const { data: availablePins } = useQuery<Pin[]>({
-    queryKey: ['pins', 'approved'],
-    queryFn: async () => {
-      const res = await fetch('/api/pins?status=APPROVED&limit=1000');
-      if (!res.ok) throw new Error('Failed to fetch pins');
-      const data = await res.json();
-      return data.pins || [];
-    },
-    enabled: isAddDialogOpen,
-  });
-
-  // Add pins mutation
-  const addPinsMutation = useMutation({
-    mutationFn: async (pinIds: string[]) => {
-      const res = await fetch(`/api/lookup/sets/${setId}/pins`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pinIds }),
-      });
-      if (!res.ok) throw new Error('Failed to add pins');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['set-pins', setId] });
-      setIsAddDialogOpen(false);
-      setSelectedPins(new Set());
-      setPinSearchQuery('');
-      toast.success('Pins added to set successfully');
-    },
-    onError: () => {
-      toast.error('Failed to add pins to set');
     },
   });
 
@@ -136,51 +116,20 @@ export default function SetDetailPage() {
     },
   });
 
-  // Add pins to the viewer's wishlist, one request each. "Already there"
-  // (409) counts as done.
-  const wishlistMutation = useMutation({
-    mutationFn: async (pinIds: string[]) => {
-      let added = 0;
-      let failed = 0;
-      for (const pinId of pinIds) {
-        const res = await fetch('/api/collection', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pinId, kind: 'WISHLIST' }),
-        });
-        if (res.ok) added++;
-        else if (res.status !== 409) failed++;
-      }
-      return { added, failed };
-    },
-    onSuccess: ({ added, failed }) => {
+  // Add pins to the viewer's wishlist or collection (I have it). Owning a
+  // pin takes it off the wishlist.
+  const collectMutation = useMutation({
+    mutationFn: ({ kind, pinIds }: { kind: 'OWNED' | 'WISHLIST'; pinIds: string[] }) => collectPins(kind, pinIds),
+    onSuccess: (r, { kind, pinIds }) => {
       queryClient.invalidateQueries({ queryKey: ['set-pins', setId] });
+      queryClient.invalidateQueries({ queryKey: ['sets'] });
       queryClient.invalidateQueries({ queryKey: ['collection'] });
-      if (failed > 0) toast.error(`${failed} pin${failed !== 1 ? 's' : ''} couldn't be added. Please try again.`);
-      else toast.success(added === 1 ? 'Added to your wishlist' : `Added ${added} pins to your wishlist`);
+      if (r.unavailable > 0) toast.error(`${r.unavailable} pin${r.unavailable !== 1 ? 's' : ''} couldn't be added.`);
+      else if (kind === 'OWNED') toast.success(pinIds.length === 1 ? 'Added to your collection' : `Added ${pinIds.length} pins to your collection`);
+      else toast.success(pinIds.length === 1 ? 'Added to your wishlist' : `Added ${r.added} pins to your wishlist`);
     },
-    onError: () => {
-      toast.error('Could not add to your wishlist');
-    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : 'Something went wrong'),
   });
-
-  const handleAddPins = () => {
-    if (selectedPins.size === 0) {
-      toast.error('Please select at least one pin');
-      return;
-    }
-    addPinsMutation.mutate(Array.from(selectedPins));
-  };
-
-  const togglePinSelection = (pinId: string) => {
-    const newSelection = new Set(selectedPins);
-    if (newSelection.has(pinId)) {
-      newSelection.delete(pinId);
-    } else {
-      newSelection.add(pinId);
-    }
-    setSelectedPins(newSelection);
-  };
 
   const ownedCount = pins?.filter(owns).length ?? 0;
   const missing = pins?.filter((p) => !owns(p)) ?? [];
@@ -191,13 +140,6 @@ export default function SetDetailPage() {
     (show === 'all' || (show === 'owned' ? owns(pin) : !owns(pin)))
   );
 
-  // Filter available pins to exclude already added pins
-  const pinsInSet = new Set(pins?.map((p) => p.id) || []);
-  const filteredAvailablePins = availablePins?.filter(
-    (pin) =>
-      !pinsInSet.has(pin.id) &&
-      pin.title.toLowerCase().includes(pinSearchQuery.toLowerCase())
-  );
 
   if (setLoading) {
     return (
@@ -233,7 +175,67 @@ export default function SetDetailPage() {
           </Link>
         </Button>
 
-        <div className="flex items-start justify-between">
+        {STATUS_NOTE[set.status] && (
+          <div role="status" className={`rounded-lg border p-4 text-sm ${set.status === 'NEEDS_REVISION' ? 'border-magic-gold bg-magic-gold/10' : set.status === 'REJECTED' ? 'border-magic-red bg-magic-red/10' : 'border-border bg-muted/50'}`}>
+            <p className="font-semibold text-foreground">{STATUS_NOTE[set.status]!.title}</p>
+            <p className="mt-1 text-muted-foreground">
+              {set.isMine || set.status === 'ARCHIVED' ? STATUS_NOTE[set.status]!.body : 'Only the contributor and moderators can see this set.'}
+            </p>
+            {set.moderationNotes && (
+              <p className="mt-2 whitespace-pre-line text-foreground"><span className="font-semibold">Moderator note:</span> {set.moderationNotes}</p>
+            )}
+          </div>
+        )}
+
+        {set.myCorrection && (
+          <div role="status" className={`rounded-lg border p-4 text-sm ${set.myCorrection.status === 'REJECTED' ? 'border-border bg-muted/50' : 'border-magic-gold bg-magic-gold/10'}`}>
+            <p className="font-semibold text-foreground">
+              {set.myCorrection.status === 'PENDING'
+                ? 'Your suggested fix is waiting for review'
+                : set.myCorrection.status === 'ACCEPTED'
+                  ? 'Your suggested fix was accepted. Thank you!'
+                  : 'Your suggested fix wasn\u2019t accepted'}
+            </p>
+            {set.myCorrection.reviewNotes && <p className="mt-1 whitespace-pre-line text-muted-foreground">Moderator note: {set.myCorrection.reviewNotes}</p>}
+            {set.myCorrection.status === 'PENDING' && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-2"
+                onClick={async () => {
+                  const res = await fetch(`/api/corrections/${set.myCorrection!.id}`, { method: 'DELETE' });
+                  if (res.ok) {
+                    toast.success('Suggestion withdrawn');
+                    queryClient.invalidateQueries({ queryKey: ['set', setId] });
+                  } else toast.error('Could not withdraw the suggestion');
+                }}
+              >
+                Withdraw it
+              </Button>
+            )}
+          </div>
+        )}
+
+        {isStaff && (
+          <Card className="border-border bg-card">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base text-card-foreground">Moderation</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <SetModerationActions
+                setId={set.id}
+                status={set.status}
+                notApprovedPins={pins?.filter((p) => p.status !== 'APPROVED').length ?? 0}
+                onDone={() => {
+                  queryClient.invalidateQueries({ queryKey: ['set', setId] });
+                  queryClient.invalidateQueries({ queryKey: ['sets'] });
+                }}
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex-1">
             <div className="flex items-center gap-3">
               <h1 className="font-heading text-4xl font-bold text-primary">{set.name}</h1>
@@ -244,8 +246,11 @@ export default function SetDetailPage() {
                 </Badge>
               )}
             </div>
+            {set.contributor && (
+              <p className="mt-1 text-sm text-muted-foreground">Submitted by {set.contributor}</p>
+            )}
             {set.notes && (
-              <p className="mt-2 text-muted-foreground">{set.notes}</p>
+              <p className="mt-2 whitespace-pre-line text-muted-foreground">{set.notes}</p>
             )}
             <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
               <Layers className="h-4 w-4" />
@@ -258,11 +263,11 @@ export default function SetDetailPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => wishlistMutation.mutate(missingNotWished.map((p) => p.id))}
-                    disabled={wishlistMutation.isPending}
+                    onClick={() => collectMutation.mutate({ kind: 'WISHLIST', pinIds: missingNotWished.map((p) => p.id) })}
+                    disabled={collectMutation.isPending}
                   >
                     <Heart className="mr-2 h-4 w-4" />
-                    {wishlistMutation.isPending
+                    {collectMutation.isPending
                       ? 'Adding...'
                       : `Add ${missingNotWished.length} missing pin${missingNotWished.length !== 1 ? 's' : ''} to my wishlist`}
                   </Button>
@@ -271,116 +276,44 @@ export default function SetDetailPage() {
             )}
           </div>
 
-          {isStaff && (
-          <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
-                <Plus className="mr-2 h-4 w-4" />
-                Add Pins
+          <div className="flex flex-col gap-2">
+            {set.status !== 'ARCHIVED' && (
+              <MySetsButton
+                key={String(set.inMySets)}
+                setId={set.id}
+                inMySets={set.inMySets}
+                onChange={() => queryClient.invalidateQueries({ queryKey: ['sets'] })}
+              />
+            )}
+            {set.canEdit && (
+              <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
+                <Link href={`/sets/${set.id}/edit`}>
+                  <Pencil className="mr-2 h-4 w-4" />
+                  {set.isMine && set.status !== 'APPROVED' ? 'Edit submission' : 'Edit set'}
+                </Link>
               </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
-              <DialogHeader>
-                <DialogTitle>Add Pins to {set.name}</DialogTitle>
-                <DialogDescription>
-                  Select pins to add to this set. Pins can belong to multiple sets.
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="flex-1 overflow-y-auto">
-                <div className="space-y-4 py-4">
-                  {/* Search */}
-                  <div className="relative">
-                    <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Search pins..."
-                      value={pinSearchQuery}
-                      onChange={(e) => setPinSearchQuery(e.target.value)}
-                      className="pl-10"
-                    />
-                  </div>
-
-                  {/* Selected count */}
-                  {selectedPins.size > 0 && (
-                    <div className="text-sm text-muted-foreground">
-                      {selectedPins.size} pin(s) selected
-                    </div>
-                  )}
-
-                  {/* Available pins grid */}
-                  <div className="grid gap-3 max-h-96 overflow-y-auto">
-                    {filteredAvailablePins?.map((pin) => (
-                      <div
-                        key={pin.id}
-                        className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-all ${
-                          selectedPins.has(pin.id)
-                            ? 'border-magic-gold bg-magic-gold/10'
-                            : 'border-border hover:border-magic-gold/50'
-                        }`}
-                        onClick={() => togglePinSelection(pin.id)}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedPins.has(pin.id)}
-                          onChange={() => {}}
-                          className="h-4 w-4"
-                        />
-                        {pin.photos[0] && (
-                          <Image
-                            src={pin.photos[0].url}
-                            alt={pin.photos[0].alt || pin.title}
-                            width={48}
-                            height={48}
-                            className="rounded object-cover"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <div className="font-medium text-card-foreground truncate">
-                            {pin.title}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {pin.franchise?.name}
-                            {pin.releaseYear && ` • ${pin.releaseYear}`}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    {filteredAvailablePins?.length === 0 && (
-                      <div className="text-center py-8 text-muted-foreground">
-                        {pinSearchQuery
-                          ? 'No pins found matching your search'
-                          : 'All pins have been added to this set'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setIsAddDialogOpen(false);
-                    setSelectedPins(new Set());
-                    setPinSearchQuery('');
-                  }}
-                >
-                  Cancel
+            )}
+            {set.status === 'APPROVED' && !set.canEdit && set.myCorrection?.status !== 'PENDING' && (
+              <Button asChild variant="outline">
+                <Link href={`/sets/${set.id}/suggest`}>
+                  <MessageSquarePlus className="mr-2 h-4 w-4" />
+                  Suggest a fix
+                </Link>
+              </Button>
+            )}
+            {/* Published sets have a public page anyone can open */}
+            {set.status === 'APPROVED' && (
+              <>
+                <ShareButton path={`/community/${set.id}`} title={set.name} />
+                <Button asChild variant="ghost" size="sm">
+                  <Link href={`/community/${set.id}`}>
+                    <Globe className="mr-2 h-4 w-4" />
+                    Public page
+                  </Link>
                 </Button>
-                <Button
-                  type="button"
-                  onClick={handleAddPins}
-                  disabled={selectedPins.size === 0 || addPinsMutation.isPending}
-                >
-                  {addPinsMutation.isPending
-                    ? 'Adding...'
-                    : `Add ${selectedPins.size} Pin${selectedPins.size !== 1 ? 's' : ''}`}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-          )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -489,17 +422,28 @@ export default function SetDetailPage() {
                   </CardDescription>
                 </CardHeader>
               </Link>
-              {!owns(pin) && !wishes(pin) && (
-                <CardContent className="pt-0">
+              {!owns(pin) && (
+                <CardContent className="flex flex-wrap gap-2 pt-0">
                   <Button
-                    variant="outline"
                     size="sm"
-                    onClick={() => wishlistMutation.mutate([pin.id])}
-                    disabled={wishlistMutation.isPending}
+                    className="bg-green-600 text-white hover:bg-green-700"
+                    onClick={() => collectMutation.mutate({ kind: 'OWNED', pinIds: [pin.id] })}
+                    disabled={collectMutation.isPending}
                   >
-                    <Heart className="mr-2 h-4 w-4" />
-                    Add to wishlist
+                    <Check className="mr-2 h-4 w-4" />
+                    I have it
                   </Button>
+                  {!wishes(pin) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => collectMutation.mutate({ kind: 'WISHLIST', pinIds: [pin.id] })}
+                      disabled={collectMutation.isPending}
+                    >
+                      <Heart className="mr-2 h-4 w-4" />
+                      Add to wishlist
+                    </Button>
+                  )}
                 </CardContent>
               )}
             </Card>
@@ -521,15 +465,14 @@ export default function SetDetailPage() {
                 ? 'Try adjusting your search terms'
                 : pins && pins.length > 0
                   ? show === 'owned' ? "You don't own any pins in this set yet" : ''
-                  : 'Get started by adding pins to this set'}
+                  : ''}
             </p>
-            {!searchQuery && isStaff && (!pins || pins.length === 0) && (
-              <Button
-                className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
-                onClick={() => setIsAddDialogOpen(true)}
-              >
-                <Plus className="mr-2 h-4 w-4" />
-                Add Your First Pin
+            {!searchQuery && set.canEdit && (!pins || pins.length === 0) && (
+              <Button asChild className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent">
+                <Link href={`/sets/${set.id}/edit`}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add pins
+                </Link>
               </Button>
             )}
           </CardContent>

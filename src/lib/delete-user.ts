@@ -9,6 +9,9 @@
 //     `newOwnerId` (the deleting admin, or the longest-standing admin)
 //   - photos/fingerprints they added to kept pins stay (uploader set to null)
 //   - their password reset tokens go
+//   - sets they submitted that were never approved are deleted (the pins in
+//     them stay); approved and archived sets stay, without a contributor;
+//     their waiting suggested fixes are deleted, decided ones stay unattributed
 // Their sessions end on the next request: the JWT callback in auth.ts drops
 // sessions whose user no longer exists.
 //
@@ -70,6 +73,9 @@ export async function deleteUserAccount(userId: string, newOwnerId: string): Pro
       await tx.pin.deleteMany({ where: { id: { in: remove } } });
     }
 
+    await tx.set.deleteMany({ where: { createdById: userId, status: { in: ['PENDING', 'NEEDS_REVISION', 'REJECTED'] } } });
+    // Their waiting suggested fixes go; decided ones stay, unattributed
+    await tx.setCorrection.deleteMany({ where: { createdById: userId, status: 'PENDING' } });
     await tx.passwordResetToken.deleteMany({ where: { email: user.email } });
     await tx.user.delete({ where: { id: userId } });
     return files;

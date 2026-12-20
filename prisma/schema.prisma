@@ -29,17 +29,23 @@ model User {
   updatedAt         DateTime  @updatedAt
 
   // Relations
-  pinsCreated        Pin[]                    @relation("CreatedPins")
-  pinsModerated      Pin[]                    @relation("ModeratedPins")
-  collectionItems    CollectionItem[]
-  photosUploaded     Photo[]                  @relation("UploadedPhotos")
-  fingerprints       PinFingerprint[]         @relation("CreatedFingerprints")
-  reportsFiled       Report[]                 @relation("ReportsFiled")
-  reportsResolved    Report[]                 @relation("ReportsResolved")
-  verificationTokens EmailVerificationToken[]
-  offersSent         TradeOffer[]             @relation("OffersSent")
-  offersReceived     TradeOffer[]             @relation("OffersReceived")
-  tradeMessages      TradeMessage[]
+  pinsCreated            Pin[]                    @relation("CreatedPins")
+  pinsModerated          Pin[]                    @relation("ModeratedPins")
+  collectionItems        CollectionItem[]
+  photosUploaded         Photo[]                  @relation("UploadedPhotos")
+  fingerprints           PinFingerprint[]         @relation("CreatedFingerprints")
+  reportsFiled           Report[]                 @relation("ReportsFiled")
+  reportsResolved        Report[]                 @relation("ReportsResolved")
+  verificationTokens     EmailVerificationToken[]
+  offersSent             TradeOffer[]             @relation("OffersSent")
+  offersReceived         TradeOffer[]             @relation("OffersReceived")
+  tradeMessages          TradeMessage[]
+  setsCreated            Set[]                    @relation("SetsCreated")
+  setsModerated          Set[]                    @relation("SetsModerated")
+  mySets                 UserSet[]
+  setCorrections         SetCorrection[]          @relation("CorrectionsSuggested")
+  setCorrectionsReviewed SetCorrection[]          @relation("CorrectionsReviewed")
+  setChanges             SetChange[]
 
   @@index([email])
 }
@@ -121,6 +127,7 @@ model Pin {
   fingerprints    PinFingerprint[]
   reports         Report[]
   offerItems      TradeOfferItem[]
+  coverOf         Set[]            @relation("SetCovers")
 
   @@index([releaseYear])
   @@index([isLimitedEdition])
@@ -141,17 +148,141 @@ enum PinStatus {
 }
 
 // Sets (e.g., "Magic Kingdom 50th Anniversary")
+// A pin set. Sets are shared: there is one definition per set, and each
+// user's progress comes from their own collection items, never stored here.
 model Set {
-  id        String   @id @default(cuid())
-  name      String   @unique
+  id        String       @id @default(cuid())
+  name      String // unique among approved sets, ignoring case (partial index in SQL)
   year      Int?
-  notes     String?  @db.Text
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  notes     String?      @db.Text // shown as the set's description
+  category  SetCategory?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
 
-  pins PinOnSet[]
+  // Community submission and moderation. Sets that existed before this
+  // were made approved, with no recorded contributor.
+  status          SetStatus @default(PENDING)
+  createdById     String? // the contributor; null for sets that predate contributions
+  moderatedById   String?
+  moderatedAt     DateTime?
+  moderationNotes String?   @db.Text // reason for a rejection or requested revision
+  coverPinId      String? // whose first photo is the cover; else the first pin with a photo
 
+  createdBy   User? @relation("SetsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  moderatedBy User? @relation("SetsModerated", fields: [moderatedById], references: [id], onDelete: SetNull)
+  coverPin    Pin?  @relation("SetCovers", fields: [coverPinId], references: [id], onDelete: SetNull)
+
+  pins        PinOnSet[]
+  followers   UserSet[]
+  corrections SetCorrection[]
+  changes     SetChange[]
+
+  @@unique([createdById, name]) // a contributor can't submit two sets with one name
   @@index([name])
+  @@index([status])
+  @@index([createdById])
+  @@index([coverPinId])
+}
+
+enum SetStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  NEEDS_REVISION
+  ARCHIVED // taken down by staff; kept as a record
+}
+
+// A collector's suggested fix to a published set, waiting for a moderator.
+// `base` is the set as it was when the fix was suggested and `proposed` the
+// fix (both { name, year, category, notes, coverPinId, pinIds }), so
+// accepting applies only what the suggester changed, even if the set was
+// edited in between.
+model SetCorrection {
+  id           String           @id @default(cuid())
+  setId        String
+  createdById  String? // the suggester; null once their account is deleted
+  status       CorrectionStatus @default(PENDING)
+  message      String           @db.Text // what's wrong and how they know
+  base         Json
+  proposed     Json
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNotes  String?          @db.Text // shown to the suggester
+  createdAt    DateTime         @default(now())
+
+  set        Set         @relation(fields: [setId], references: [id], onDelete: Cascade)
+  createdBy  User?       @relation("CorrectionsSuggested", fields: [createdById], references: [id], onDelete: SetNull)
+  reviewedBy User?       @relation("CorrectionsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  changes    SetChange[]
+
+  @@index([setId, status])
+  @@index([status, createdAt])
+  @@index([createdById])
+  @@index([reviewedById])
+}
+
+enum CorrectionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+// What happened to a set, newest last: the set's history
+model SetChange {
+  id           String        @id @default(cuid())
+  setId        String
+  actorId      String? // who did it (shown to staff only)
+  kind         SetChangeKind
+  details      Json          @default("[]") // short descriptions of what changed, e.g. ["Added 2 pins"]
+  correctionId String? // for CORRECTION_ACCEPTED: the suggestion (credits its suggester)
+  createdAt    DateTime      @default(now())
+
+  set        Set            @relation(fields: [setId], references: [id], onDelete: Cascade)
+  actor      User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  correction SetCorrection? @relation(fields: [correctionId], references: [id], onDelete: SetNull)
+
+  @@index([setId, createdAt])
+  @@index([actorId])
+  @@index([correctionId])
+}
+
+enum SetChangeKind {
+  SUBMITTED
+  EDITED
+  APPROVED
+  REJECTED
+  NEEDS_REVISION
+  ARCHIVED
+  RESTORED
+  CORRECTION_ACCEPTED
+}
+
+enum SetCategory {
+  DISNEY_PARKS
+  DISNEY_RESORTS
+  HIDDEN_MICKEY
+  LIMITED_EDITION
+  OPEN_EDITION
+  MYSTERY
+  CHARACTER
+  MOVIE
+  HOLIDAY
+  EVENT_EXCLUSIVE
+  OTHER
+}
+
+// "My Sets": the sets a user follows. Only the link; owned and missing
+// pins are worked out from the user's collection items.
+model UserSet {
+  userId    String
+  setId     String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  set  Set  @relation(fields: [setId], references: [id], onDelete: Cascade)
+
+  @@id([userId, setId])
+  @@index([setId])
 }
 
 // Characters (e.g., "Mickey Mouse", "Elsa")
@@ -228,8 +359,9 @@ enum TradeListingStatus {
 
 // Join tables for many-to-many relationships
 model PinOnSet {
-  pinId String
-  setId String
+  pinId    String
+  setId    String
+  position Int    @default(0) // order within the set, lowest first
 
   pin Pin @relation(fields: [pinId], references: [id], onDelete: Cascade)
   set Set @relation(fields: [setId], references: [id], onDelete: Cascade)

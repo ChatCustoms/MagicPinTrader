@@ -2,6 +2,8 @@
 // { ...listing, pin, user } with the pin and the lister's name, never the
 // lister's collection details (quantity, notes, price paid...).
 
+import { pinSetsFor } from '@/lib/set-access';
+
 export const listingInclude = {
   collectionItem: {
     select: {
@@ -9,7 +11,7 @@ export const listingInclude = {
         include: {
           photos: { take: 1, orderBy: { createdAt: 'asc' as const } },
           franchise: true,
-          sets: { include: { set: true } },
+          sets: pinSetsFor(null), // published sets only
           characters: { include: { character: true } },
         },
       },

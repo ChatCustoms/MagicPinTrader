@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SET_CATEGORY_KEYS } from './set-categories';
 
 // User schemas
 export const registerSchema = z.object({
@@ -97,6 +98,21 @@ export const createSetSchema = z.object({
   year: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
   notes: z.string().optional().nullable(),
 });
+
+// A set submitted from the set form: the whole definition at once. Pins are
+// in the order given; the cover must be one of them.
+export const MAX_SET_PINS = 300;
+export const setSubmissionSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Give the set a name').max(120),
+    year: z.number().int().min(1955).max(new Date().getFullYear() + 1),
+    notes: z.string().trim().max(2000).optional().nullable(),
+    category: z.enum(SET_CATEGORY_KEYS).optional().nullable(),
+    coverPinId: z.string().min(1).max(100).optional().nullable(),
+    pinIds: z.array(z.string().min(1).max(100)).min(1, 'Add at least one pin').max(MAX_SET_PINS),
+  })
+  .refine((s) => new Set(s.pinIds).size === s.pinIds.length, { message: 'A pin is listed twice', path: ['pinIds'] })
+  .refine((s) => !s.coverPinId || s.pinIds.includes(s.coverPinId), { message: 'The cover must be one of the set\'s pins', path: ['coverPinId'] });
 
 export const createCharacterSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -199,3 +215,25 @@ export type CreateTradeListingInput = z.infer<typeof createTradeListingSchema>;
 export type UpdateTradeListingInput = z.infer<typeof updateTradeListingSchema>;
 export type CsvPinRowInput = z.infer<typeof csvPinRowSchema>;
 export type PinFilterInput = z.infer<typeof pinFilterSchema>;
+
+// Staff decisions on a set. A request for changes needs a note saying what
+// to change; the other notes are optional.
+export const SET_MODERATION_ACTIONS = ['APPROVE', 'REJECT', 'NEEDS_REVISION', 'ARCHIVE', 'RESTORE'] as const;
+export const setModerationSchema = z
+  .object({
+    action: z.enum(SET_MODERATION_ACTIONS),
+    notes: z.string().trim().max(2000).optional(),
+  })
+  .refine((d) => d.action !== 'NEEDS_REVISION' || (d.notes?.length ?? 0) > 0, {
+    message: 'Say what needs to change',
+    path: ['notes'],
+  });
+
+// A suggested fix to a published set: the set form's fields plus why
+export const correctionMessageSchema = z.object({
+  message: z.string().trim().min(10, 'Say what is wrong and how you know (at least 10 characters)').max(2000),
+});
+export const correctionReviewSchema = z.object({
+  action: z.enum(['ACCEPT', 'REJECT']),
+  notes: z.string().trim().max(2000).optional(),
+});

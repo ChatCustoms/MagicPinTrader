@@ -1,42 +1,42 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Layers, Search, Plus, Calendar, CheckCircle2 } from 'lucide-react';
+import { Layers, Search, Plus, Calendar, CheckCircle2, Heart } from 'lucide-react';
 import Link from 'next/link';
-import { toast } from 'sonner';
 import { SetProgress } from '@/components/sets/set-progress';
+
+// Shown on sets that aren't published yet (your own submissions; staff see all)
+const STATUS_BADGE: Partial<Record<Set['status'], { label: string; className: string }>> = {
+  PENDING: { label: 'Pending review', className: 'bg-muted text-foreground' },
+  NEEDS_REVISION: { label: 'Needs changes', className: 'bg-magic-gold/20 text-foreground' },
+  REJECTED: { label: 'Not approved', className: 'bg-magic-red/15 text-magic-red' },
+};
 
 interface Set {
   id: string;
   name: string;
   year: number | null;
   notes: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'NEEDS_REVISION' | 'ARCHIVED';
   _count: {
     pins: number; // pins you can see in this set
   };
   ownedCount: number; // of those, how many you own
+  wishlistCount: number; // and how many more are on your wishlist
+  inMySets: boolean; // on your own list of sets
 }
 
 export default function SetsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyStarted, setOnlyStarted] = useState(false);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    year: '',
-    notes: '',
-  });
-
-  const queryClient = useQueryClient();
+  // My Sets: the sets you keep track of; All sets: every set you can see
+  const [view, setView] = useState<'mine' | 'all'>('mine');
 
   const { data: sets, isLoading } = useQuery<Set[]>({
     queryKey: ['sets'],
@@ -47,122 +47,47 @@ export default function SetsPage() {
     },
   });
 
-  const createSetMutation = useMutation({
-    mutationFn: async (data: { name: string; year: number | null; notes: string | null }) => {
-      const res = await fetch('/api/lookup/sets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error('Failed to create set');
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['sets'] });
-      setIsDialogOpen(false);
-      setFormData({ name: '', year: '', notes: '' });
-      toast.success('Set created successfully');
-    },
-    onError: () => {
-      toast.error('Failed to create set');
-    },
-  });
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    createSetMutation.mutate({
-      name: formData.name,
-      year: formData.year ? parseInt(formData.year) : null,
-      notes: formData.notes || null,
-    });
-  };
-
-  const filteredSets = sets?.filter((set) =>
+  const viewed = sets?.filter((set) => view === 'all' || set.inMySets);
+  const mineCount = sets?.filter((s) => s.inMySets).length ?? 0;
+  const filteredSets = viewed?.filter((set) =>
     set.name.toLowerCase().includes(searchQuery.toLowerCase()) &&
     (!onlyStarted || set.ownedCount > 0)
   );
-  const completeSets = sets?.filter((s) => s._count.pins > 0 && s.ownedCount >= s._count.pins).length ?? 0;
+  const completeSets = viewed?.filter((s) => s._count.pins > 0 && s.ownedCount >= s._count.pins).length ?? 0;
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-heading text-4xl font-bold text-primary">Pin Sets</h1>
+          <h1 className="font-heading text-4xl font-bold text-primary">{view === 'mine' ? 'My Sets' : 'All Sets'}</h1>
           <p className="mt-2 text-muted-foreground">
-            Browse and manage your pin set collections
+            {view === 'mine' ? 'The sets you are collecting, and how far along you are' : 'Every set in the catalog'}
           </p>
         </div>
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="bg-secondary text-secondary-foreground hover:bg-accent">
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link href="/community">Public set pages</Link>
+          </Button>
+          <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
+            <Link href="/sets/new">
               <Plus className="mr-2 h-4 w-4" />
-              Create Set
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Create New Set</DialogTitle>
-              <DialogDescription>
-                Add a new pin set to your collection
-              </DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleSubmit}>
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label htmlFor="name">Set Name *</Label>
-                  <Input
-                    id="name"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="e.g., Disney Princesses Collection"
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="year">Year (Optional)</Label>
-                  <Input
-                    id="year"
-                    type="number"
-                    value={formData.year}
-                    onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                    placeholder="e.g., 2023"
-                    min="1900"
-                    max={new Date().getFullYear() + 1}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="notes">Notes (Optional)</Label>
-                  <Textarea
-                    id="notes"
-                    value={formData.notes}
-                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                    placeholder="Add any additional information about this set"
-                    rows={3}
-                  />
-                </div>
-              </div>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsDialogOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={!formData.name || createSetMutation.isPending}
-                >
-                  {createSetMutation.isPending ? 'Creating...' : 'Create Set'}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+              Submit a Set
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {/* Search */}
+      <div className="flex gap-2" role="group" aria-label="Which sets">
+        <Button variant={view === 'mine' ? 'default' : 'outline'} aria-pressed={view === 'mine'} onClick={() => setView('mine')}>
+          My Sets{sets && ` (${mineCount})`}
+        </Button>
+        <Button variant={view === 'all' ? 'default' : 'outline'} aria-pressed={view === 'all'} onClick={() => setView('all')}>
+          All sets{sets && ` (${sets.length})`}
+        </Button>
+      </div>
+
       <Card className="border-border bg-card">
         <CardContent className="pt-6">
           <div className="relative">
@@ -194,7 +119,7 @@ export default function SetsPage() {
             <Layers className="h-4 w-4 text-magic-gold" />
           </CardHeader>
           <CardContent>
-            <div className="text-3xl font-bold text-primary">{sets?.length || 0}</div>
+            <div className="text-3xl font-bold text-primary">{viewed?.length || 0}</div>
           </CardContent>
         </Card>
 
@@ -205,7 +130,7 @@ export default function SetsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold text-primary">
-              {sets?.reduce((acc, set) => acc + set._count.pins, 0) || 0}
+              {viewed?.reduce((acc, set) => acc + set._count.pins, 0) || 0}
             </div>
           </CardContent>
         </Card>
@@ -247,6 +172,14 @@ export default function SetsPage() {
                       <CardTitle className="text-lg font-heading text-card-foreground group-hover:text-primary transition-colors">
                         {set.name}
                       </CardTitle>
+                      {view === 'all' && set.inMySets && (
+                        <Badge variant="outline" className="mt-1 mr-1">In My Sets</Badge>
+                      )}
+                      {STATUS_BADGE[set.status] && (
+                        <Badge variant="outline" className={`mt-1 ${STATUS_BADGE[set.status]!.className}`}>
+                          {STATUS_BADGE[set.status]!.label}
+                        </Badge>
+                      )}
                       {set.year && (
                         <CardDescription className="mt-1 flex items-center gap-1">
                           <Calendar className="h-3 w-3" />
@@ -260,6 +193,12 @@ export default function SetsPage() {
                   </div>
                   {set._count.pins > 0 && (
                     <SetProgress owned={set.ownedCount} total={set._count.pins} className="mt-3" />
+                  )}
+                  {set.wishlistCount > 0 && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                      <Heart className="h-3 w-3" />
+                      {set.wishlistCount} more on your wishlist
+                    </p>
                   )}
                 </CardHeader>
                 {set.notes && (
@@ -277,19 +216,27 @@ export default function SetsPage() {
         <Card className="border-border bg-card">
           <CardContent className="py-12 text-center">
             <Layers className="mx-auto h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-4 text-lg font-semibold text-card-foreground">No sets found</h3>
+            <h3 className="mt-4 text-lg font-semibold text-card-foreground">
+              {view === 'mine' && !searchQuery && !onlyStarted ? 'No sets in My Sets yet' : 'No sets found'}
+            </h3>
             <p className="mt-2 text-sm text-muted-foreground">
-              {searchQuery
+              {searchQuery || onlyStarted
                 ? 'Try adjusting your search terms'
-                : 'Get started by creating your first set'}
+                : view === 'mine'
+                  ? 'Open any set and tap \u201cAdd to My Sets\u201d to keep track of it here.'
+                  : 'Know a set that isn\u2019t here yet? Submit it.'}
             </p>
-            {!searchQuery && (
-              <Button
-                className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent"
-                onClick={() => setIsDialogOpen(true)}
-              >
-                <Plus className="mr-2 h-4 w-4" />
-                Create Your First Set
+            {view === 'mine' && !searchQuery && !onlyStarted && (
+              <Button className="mt-4" onClick={() => setView('all')}>
+                Show all sets
+              </Button>
+            )}
+            {view === 'all' && !searchQuery && (
+              <Button asChild className="mt-4 bg-secondary text-secondary-foreground hover:bg-accent">
+                <Link href="/sets/new">
+                  <Plus className="mr-2 h-4 w-4" />
+                  Submit a Set
+                </Link>
               </Button>
             )}
           </CardContent>

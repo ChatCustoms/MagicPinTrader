@@ -14,6 +14,18 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
 import { canEditPin, visiblePinsWhere } from '@/lib/pin-access';
+import { canSeeSet } from '@/lib/set-access';
+import { describe, recordChange, snapshotOf, type SetSnapshot } from '@/lib/set-history';
+import { isStaff, type Viewer } from '@/lib/pin-access';
+
+// A moderator's change to a set's pins goes into its history. (A submitter
+// adding their own pending pin isn't logged: the pin isn't public yet.)
+async function logStaffChange(setId: string, before: SetSnapshot | null, viewer: Viewer) {
+  if (!before || !isStaff(viewer)) return;
+  const after = await snapshotOf(setId);
+  const details = after ? await describe(before, after) : [];
+  if (details.length > 0) await recordChange(prisma, { setId, actorId: viewer.id, kind: 'EDITED', details });
+}
 
 const managePinsSchema = z.object({
   pinIds: z.array(z.string()).min(1, 'At least one pin ID is required'),
@@ -38,6 +50,7 @@ export async function GET(
         pins: {
           // only pins this viewer may see (no one else's pending pins)
           where: { pin: visiblePinsWhere(session.user) },
+          orderBy: [{ position: 'asc' }, { pin: { title: 'asc' } }],
           include: {
             pin: {
               include: {
@@ -63,7 +76,7 @@ export async function GET(
       },
     });
 
-    if (!set) {
+    if (!set || !canSeeSet(set, session.user)) {
       return NextResponse.json({ error: 'Set not found' }, { status: 404 });
     }
 
@@ -113,7 +126,7 @@ export async function POST(
       where: { id },
     });
 
-    if (!set) {
+    if (!set || !canSeeSet(set, session.user)) {
       return NextResponse.json({ error: 'Set not found' }, { status: 404 });
     }
 
@@ -140,14 +153,20 @@ export async function POST(
       );
     }
 
-    // Add pins to set (using createMany with skipDuplicates to avoid errors if already exists)
+    // Add pins to the end of the set (skipDuplicates: pins already in it
+    // keep their place)
+    const before = await snapshotOf(id);
+    const last = await prisma.pinOnSet.aggregate({ where: { setId: id }, _max: { position: true } });
+    const start = (last._max.position ?? 0) + 1;
     await prisma.pinOnSet.createMany({
-      data: pinIds.map((pinId) => ({
+      data: pinIds.map((pinId, i) => ({
         pinId,
         setId: id,
+        position: start + i,
       })),
       skipDuplicates: true,
     });
+    await logStaffChange(id, before, session.user);
 
     return NextResponse.json({
       message: `Successfully added ${pinIds.length} pin(s) to set`,
@@ -185,6 +204,11 @@ export async function DELETE(
 
     const { pinIds } = validated.data;
 
+    const set = await prisma.set.findUnique({ where: { id } });
+    if (!set || !canSeeSet(set, session.user)) {
+      return NextResponse.json({ error: 'Set not found' }, { status: 404 });
+    }
+
     // Remove pins from set
     const pins = await prisma.pin.findMany({
       where: { id: { in: pinIds } },
@@ -197,12 +221,14 @@ export async function DELETE(
       );
     }
 
+    const before = await snapshotOf(id);
     await prisma.pinOnSet.deleteMany({
       where: {
         setId: id,
         pinId: { in: pinIds },
       },
     });
+    await logStaffChange(id, before, session.user);
 
     return NextResponse.json({
       message: `Successfully removed ${pinIds.length} pin(s) from set`,

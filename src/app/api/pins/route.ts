@@ -18,6 +18,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { pinSetsFor } from '@/lib/set-access';
+import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
@@ -197,9 +199,7 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: 'asc' },
         },
         franchise: true,              // Include franchise details
-        sets: {
-          include: { set: true },     // Include set details through junction table
-        },
+        sets: pinSetsFor(session.user), // sets this viewer may see, public fields only
         characters: {
           include: { character: true }, // Include character details
         },
@@ -452,11 +452,7 @@ export async function POST(req: NextRequest) {
     // Creates junction table entries for pin-set relationships
     // ----------------------------------------
     if (data.setIds && data.setIds.length > 0) {
-      createData.sets = {
-        create: data.setIds.map(setId => ({
-          set: { connect: { id: setId } },
-        })),
-      };
+      createData.sets = { create: await pinSetLinks(data.setIds, session.user) };
     }
 
     // ----------------------------------------
@@ -503,9 +499,7 @@ export async function POST(req: NextRequest) {
       include: {
         photos: true,
         franchise: true,
-        sets: {
-          include: { set: true },
-        },
+        sets: pinSetsFor(session.user),
         characters: {
           include: { character: true },
         },
@@ -527,6 +521,9 @@ export async function POST(req: NextRequest) {
       message: 'Pin submitted for moderation and added to your collection.',
     }, { status: 201 });
   } catch (error) {
+    if (error instanceof SetSubmissionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     logError('Error creating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },

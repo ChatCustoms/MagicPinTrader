@@ -228,6 +228,13 @@ export default function LandingPage() {
                 </Link>
               </Button>
             </div>
+
+            {/* Public set catalog, no account needed */}
+            <p className="mt-6">
+              <Link href="/community" className="font-semibold text-magic-gold underline underline-offset-4 hover:text-magic-gold/80">
+                Browse pin sets without an account →
+              </Link>
+            </p>
           </div>
         </div>
       </div>

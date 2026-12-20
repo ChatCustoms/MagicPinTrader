@@ -85,6 +85,7 @@ export async function GET(req: NextRequest) {
             },
           },
           sets: {
+            where: { set: { status: 'APPROVED' } }, // never unpublished sets
             select: {
               set: {
                 select: {

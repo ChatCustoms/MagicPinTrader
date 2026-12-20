@@ -91,11 +91,11 @@ export async function mergePins(duplicateId: string, keepId: string, staffId: st
 
     // Set / character / tag links
     const [sets, characters, tags] = await Promise.all([
-      tx.pinOnSet.findMany({ where: { pinId: dup.id }, select: { setId: true } }),
+      tx.pinOnSet.findMany({ where: { pinId: dup.id }, select: { setId: true, position: true } }),
       tx.pinOnCharacter.findMany({ where: { pinId: dup.id }, select: { characterId: true } }),
       tx.pinOnTag.findMany({ where: { pinId: dup.id }, select: { tagId: true } }),
     ]);
-    if (sets.length) await tx.pinOnSet.createMany({ data: sets.map((s) => ({ pinId: keep.id, setId: s.setId })), skipDuplicates: true });
+    if (sets.length) await tx.pinOnSet.createMany({ data: sets.map((s) => ({ pinId: keep.id, setId: s.setId, position: s.position })), skipDuplicates: true });
     if (characters.length) await tx.pinOnCharacter.createMany({ data: characters.map((c) => ({ pinId: keep.id, characterId: c.characterId })), skipDuplicates: true });
     if (tags.length) await tx.pinOnTag.createMany({ data: tags.map((t) => ({ pinId: keep.id, tagId: t.tagId })), skipDuplicates: true });
 

@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma';
 import { addToCollectionSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin } from '@/lib/pin-access';
+import { visibleSetsWhere } from '@/lib/set-access';
 import { logError } from '@/lib/log';
 
 const listQuery = z.object({
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
             include: {
               photos: { take: 1, orderBy: { createdAt: 'asc' } },
               franchise: true,
-              sets: { select: { setId: true } },
+              sets: { where: { set: visibleSetsWhere(session.user) }, select: { setId: true } },
             },
           },
           tradeListings: { where: { status: { in: ['LISTED', 'PENDING'] } } },

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { pinSetsFor, visibleSetsWhere } from '@/lib/set-access';
+import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
@@ -27,9 +29,7 @@ export async function GET(req: NextRequest, context: RouteParams) {
           orderBy: { createdAt: 'asc' },
         },
         franchise: true,
-        sets: {
-          include: { set: true },
-        },
+        sets: pinSetsFor(session.user),
         characters: {
           include: { character: true },
         },
@@ -155,6 +155,21 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     const data = validated.data;
 
     // Update pin
+    // Only sets this user can see are changed: links to sets hidden from
+    // them (someone else's submission, archived sets) stay
+    let setChanges: { deleteMany: { setId: { in: string[] } }; create: Awaited<ReturnType<typeof pinSetLinks>> } | undefined;
+    if (data.setIds) {
+      const current = await prisma.pinOnSet.findMany({
+        where: { pinId: id, set: visibleSetsWhere(session.user) },
+        select: { setId: true },
+      });
+      const all = await prisma.pinOnSet.findMany({ where: { pinId: id }, select: { setId: true } });
+      setChanges = {
+        deleteMany: { setId: { in: current.map((l) => l.setId).filter((sid) => !data.setIds!.includes(sid)) } },
+        create: await pinSetLinks(data.setIds, session.user, all.map((l) => l.setId)),
+      };
+    }
+
     const pin = await prisma.pin.update({
       where: { id },
       data: {
@@ -177,14 +192,9 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
         ...(data.franchiseId !== undefined && { franchiseId: data.franchiseId }),
 
         // Update relations if provided
-        ...(data.setIds && {
-          sets: {
-            deleteMany: {},
-            create: data.setIds.map(setId => ({
-              set: { connect: { id: setId } },
-            })),
-          },
-        }),
+        // Only sets this user can see are changed: links to sets hidden
+        // from them (someone else's submission, archived sets) stay
+        ...(setChanges && { sets: setChanges }),
 
         ...(data.characterIds && {
           characters: {
@@ -207,9 +217,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
       include: {
         photos: true,
         franchise: true,
-        sets: {
-          include: { set: true },
-        },
+        sets: pinSetsFor(session.user),
         characters: {
           include: { character: true },
         },
@@ -221,6 +229,9 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin);
   } catch (error) {
+    if (error instanceof SetSubmissionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     logError('Error updating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },

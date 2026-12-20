@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { pinSetsFor } from '@/lib/set-access';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
@@ -86,11 +87,7 @@ export async function POST(req: NextRequest) {
             character: true,
           },
         },
-        sets: {
-          include: {
-            set: true,
-          },
-        },
+        sets: pinSetsFor(session.user),
         tags: {
           include: {
             tag: true,
@@ -167,11 +164,7 @@ export async function GET(req: NextRequest) {
               character: true,
             },
           },
-          sets: {
-            include: {
-              set: true,
-            },
-          },
+          sets: pinSetsFor(session.user),
           tags: {
             include: {
               tag: true,
