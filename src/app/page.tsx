@@ -201,7 +201,8 @@ export default function LandingPage() {
                 alt="MagicPinTrader Logo"
                 width={300}
                 height={300}
-                priority
+                loading="eager"
+                fetchPriority="high"
                 className="w-48 h-48 md:w-64 md:h-64 object-contain"
               />
             </div>

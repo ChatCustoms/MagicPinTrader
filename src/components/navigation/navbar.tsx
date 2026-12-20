@@ -183,6 +183,7 @@ export function Navbar() {
                 alt="MagicPinTrader Logo"
                 width={60}
                 height={60}
+                loading="eager"
                 className="object-contain sm:w-20 sm:h-20 lg:w-[120px] lg:h-[120px]"
               />
               {/* Brand name hidden on very small screens (xs:block) */}
