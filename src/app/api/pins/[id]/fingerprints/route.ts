@@ -4,8 +4,9 @@
  * the browser. Follows the pin's edit rule: staff, or the submitter until
  * the pin is approved. Fingerprints are never returned by any API.
  *
- * Body: { photoId, embedding: number[512], model: FINGERPRINT_MODEL }
- * One fingerprint per photo: sending it again replaces it.
+ * Body: { photoId, embedding: number[512], centre?: number[512], model: FINGERPRINT_MODEL }
+ * centre is the fingerprint of the photo's centre (see CENTRE_FRACTION).
+ * Sending a photo's fingerprints again replaces them.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
@@ -24,10 +25,11 @@ interface RouteParams {
 const bodySchema = z.object({
   photoId: z.string().min(1).max(100),
   embedding: embeddingSchema,
+  centre: embeddingSchema.optional(),
   model: z.literal(FINGERPRINT_MODEL),
 });
 
-const MAX_PER_PIN = 10;
+const MAX_PHOTOS_PER_PIN = 10;
 
 export async function POST(req: NextRequest, context: RouteParams) {
   try {
@@ -57,9 +59,9 @@ export async function POST(req: NextRequest, context: RouteParams) {
     if (!parsed.success) {
       return NextResponse.json({ error: 'Invalid fingerprint' }, { status: 400 });
     }
-    const { photoId, embedding } = parsed.data;
-    const vector = normalize(embedding);
-    if (!vector) {
+    const { photoId, embedding, centre } = parsed.data;
+    const vectors = [embedding, ...(centre ? [centre] : [])].map(normalize);
+    if (vectors.some((v) => !v)) {
       return NextResponse.json({ error: 'Invalid fingerprint' }, { status: 400 });
     }
 
@@ -69,24 +71,28 @@ export async function POST(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Photo not found' }, { status: 404 });
     }
 
-    const others = await prisma.pinFingerprint.count({
+    const others = await prisma.pinFingerprint.findMany({
       where: { pinId: id, NOT: { photoId } },
+      distinct: ['photoId'],
+      select: { photoId: true },
     });
-    if (others >= MAX_PER_PIN) {
+    if (others.length >= MAX_PHOTOS_PER_PIN) {
       return NextResponse.json(
-        { error: `A pin can have at most ${MAX_PER_PIN} fingerprints` },
+        { error: `A pin can have fingerprints for at most ${MAX_PHOTOS_PER_PIN} photos` },
         { status: 400 }
       );
     }
 
-    // Replace any earlier fingerprint of this photo. The embedding column is
+    // Replace any earlier fingerprints of this photo. The embedding column is
     // pgvector, which Prisma can't write, hence raw SQL.
     await prisma.$transaction([
       prisma.pinFingerprint.deleteMany({ where: { pinId: id, photoId } }),
-      prisma.$executeRaw`
-        INSERT INTO "PinFingerprint" ("id", "pinId", "photoId", "model", "embedding", "createdById")
-        VALUES (${randomUUID()}, ${id}, ${photoId}, ${FINGERPRINT_MODEL},
-                ${toVectorLiteral(vector)}::vector, ${session.user.id})`,
+      ...vectors.map(
+        (v) => prisma.$executeRaw`
+          INSERT INTO "PinFingerprint" ("id", "pinId", "photoId", "model", "embedding", "createdById")
+          VALUES (${randomUUID()}, ${id}, ${photoId}, ${FINGERPRINT_MODEL},
+                  ${toVectorLiteral(v!)}::vector, ${session.user.id})`
+      ),
     ]);
 
     return NextResponse.json({ ok: true }, { status: 201 });

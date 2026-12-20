@@ -18,11 +18,12 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Images, CheckCircle, XCircle, Loader2, RotateCcw, Plus, Ban } from 'lucide-react';
-import { fingerprint, loadMatcher } from '@/lib/clip';
+import { centreFingerprint, fingerprint, loadMatcher } from '@/lib/clip';
 import { FINGERPRINT_MODEL } from '@/lib/fingerprint';
 import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
 import { UNNAMED_PIN_TITLE } from '@/lib/unnamed-pin';
 import { BulkPinScanner } from '@/components/scanner/bulk-pin-scanner';
+import { CatalogSearch, type CatalogPin } from '@/components/pins/catalog-search';
 
 const MAX_PHOTOS = 20;
 // Matching only narrows the choices: the user picks by looking at the
@@ -32,16 +33,13 @@ const MAX_PHOTOS = 20;
 const CLOSE_MATCH = 0.9; // catalog pin pre-selected
 const SAME_IN_BATCH = 0.92; // "same pin as photo N" pre-selected
 const SHOW_MATCH = 0.6; // weaker suggestions are not shown at all
+// The right pin is often not the top match (a 2026-12-20 check found real
+// twins ranked 2nd-6th), so show a few; search by name covers the rest.
+const MAX_SHOWN = 5;
 
 interface Match {
-  similarity: number;
-  pin: {
-    id: string;
-    title: string;
-    status: string;
-    photos: { url: string }[];
-    myItems: { id: string; kind: 'OWNED' | 'WISHLIST' }[];
-  };
+  similarity: number | null; // null: picked by searching the catalog by name
+  pin: CatalogPin;
 }
 
 // 'same': same pin as an earlier photo in this batch, so nothing to add
@@ -75,6 +73,7 @@ interface Row {
   // Progress kept across retries so nothing is done twice
   uploadedUrl?: string;
   createdPinId?: string;
+  searchOpen?: boolean;
 }
 
 function isOwned(row: Row) {
@@ -178,7 +177,7 @@ export default function AddManyPage() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Matching failed');
-        next.matches = ((data.matches || []) as Match[]).filter((m) => m.similarity >= SHOW_MATCH).slice(0, 3);
+        next.matches = ((data.matches || []) as Match[]).filter((m) => (m.similarity ?? 0) >= SHOW_MATCH).slice(0, MAX_SHOWN);
 
         const best = next.matches[0];
         done.forEach((d, index) => {
@@ -188,7 +187,7 @@ export default function AddManyPage() {
             next.nearest = { index, similarity };
           }
         });
-        if (best && best.similarity >= CLOSE_MATCH) {
+        if (best && (best.similarity ?? 0) >= CLOSE_MATCH) {
           next.pinId = best.pin.id;
           next.choice = 'existing';
         } else if (next.nearest && next.nearest.similarity >= SAME_IN_BATCH) {
@@ -257,10 +256,11 @@ export default function AddManyPage() {
 
       let matchable = false;
       if (row.embedding && photoId) {
+        const centre = await centreFingerprint(row.file).catch(() => undefined);
         const res = await fetch(`/api/pins/${pinId}/fingerprints`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoId, embedding: row.embedding, model: FINGERPRINT_MODEL }),
+          body: JSON.stringify({ photoId, embedding: row.embedding, centre, model: FINGERPRINT_MODEL }),
         });
         matchable = res.ok;
       }
@@ -386,7 +386,7 @@ export default function AddManyPage() {
                                 })}
                                 image={m.pin.photos[0]?.url}
                                 label={m.pin.title}
-                                note={`${Math.round(m.similarity * 100)}%${owned ? ' · you have it' : ''}`} />
+                                note={`${m.similarity == null ? 'by name' : `${Math.round(m.similarity * 100)}%`}${owned ? ' · you have it' : ''}`} />
                             );
                           })}
                           {row.nearest && (
@@ -404,6 +404,24 @@ export default function AddManyPage() {
                             onClick={() => update(row.key, { choice: 'skip' })}
                             icon={<Ban className="h-6 w-6" />} label="Skip" />
                         </div>
+
+                        {!locked && (row.searchOpen ? (
+                          <CatalogSearch
+                            excludeIds={row.matches.map((m) => m.pin.id)}
+                            onPick={(pin) => update(row.key, {
+                              matches: [...row.matches, { similarity: null, pin }],
+                              choice: 'existing',
+                              pinId: pin.id,
+                              searchOpen: false,
+                              ...(row.kind === 'CATALOG' && { kind: 'OWNED' as const }),
+                            })}
+                          />
+                        ) : (
+                          <button type="button" className="text-primary underline"
+                            onClick={() => update(row.key, { searchOpen: true })}>
+                            Not listed? Search the catalog by name
+                          </button>
+                        ))}
 
                         {row.choice === 'existing' && (
                           <p className="text-muted-foreground">

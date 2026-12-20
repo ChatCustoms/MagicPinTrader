@@ -12,6 +12,9 @@ export default async function setup() {
   try {
     await admin.$executeRawUnsafe('DROP DATABASE IF EXISTS mpt_test');
     await admin.$executeRawUnsafe(`CREATE DATABASE mpt_test TEMPLATE ${TEMPLATE}`);
+    // pgvector lives in the "extensions" schema, as on Supabase, whose
+    // connections have it on the search path; a database copy doesn't keep that
+    await admin.$executeRawUnsafe(`ALTER DATABASE mpt_test SET search_path = "$user", public, extensions`);
   } finally {
     await admin.$disconnect();
   }

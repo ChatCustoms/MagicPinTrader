@@ -37,6 +37,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportsQueue } from '@/components/moderation/reports-queue';
 import { SetsQueue } from '@/components/moderation/sets-queue';
 import { BulkBar } from '@/components/moderation/bulk-bar';
+import { PossibleDuplicates } from '@/components/moderation/possible-duplicates';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
@@ -576,6 +577,11 @@ export default function ModerationPage() {
                         />
                       ))}
                     </div>
+                  )}
+
+                  {/* POSSIBLE DUPLICATES - pending pins only */}
+                  {pin.status === 'PENDING' && (
+                    <PossibleDuplicates pinId={pin.id} pinTitle={pin.title} onMerged={() => removePins([pin.id])} />
                   )}
 
                   {/* DESCRIPTION */}

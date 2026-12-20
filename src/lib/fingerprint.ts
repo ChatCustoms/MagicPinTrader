@@ -9,6 +9,15 @@ import { z } from 'zod';
 export const FINGERPRINT_MODEL = 'Xenova/clip-vit-base-patch32@q8';
 export const FINGERPRINT_DIM = 512;
 
+// Each catalog photo also gets a fingerprint of its centre (this fraction of
+// its width and height). Catalog photos often show a printed card with other
+// pins' names or neighbouring pins at the edges, and the model reacts
+// strongly to text; the centre one leaves most of that out. Matching takes
+// a pin's best fingerprint, so the extra one only ever helps. Measured on
+// 2026-12-20: 6 duplicate letter pins went from rank 2-40 to rank 1-3, and
+// 79 hand-checked tracker pins from 50 to 65 found in the top 3.
+export const CENTRE_FRACTION = 0.8;
+
 export const embeddingSchema = z
   .array(z.number().finite())
   .length(FINGERPRINT_DIM, `A fingerprint has exactly ${FINGERPRINT_DIM} numbers`);
