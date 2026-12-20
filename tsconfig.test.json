@@ -1,0 +1,8 @@
+{
+  // Type-checks the tests (npx tsc -p tsconfig.test.json --noEmit). They are
+  // left out of tsconfig.json so that "next build" doesn't need Vitest, a dev
+  // dependency that production installs (e.g. Render) don't have.
+  "extends": "./tsconfig.json",
+  "include": ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "vitest.config.mts"],
+  "exclude": ["node_modules"]
+}
