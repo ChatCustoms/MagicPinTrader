@@ -16,12 +16,13 @@ interface PinCardProps {
   };
   // Extra badges, e.g. "In your collection" or a quantity
   badges?: ReactNode;
+  // While picking pins: a tap selects the card instead of opening the pin
+  select?: { checked: boolean; disabled?: boolean; onToggle: () => void };
 }
 
-export function PinCard({ pin, badges }: PinCardProps) {
-  return (
-    <Link href={`/pins/${pin.id}`}>
-      <Card className="group overflow-hidden border-border bg-card hover:border-magic-gold hover:shadow-xl hover:shadow-primary/10 transition-all duration-300 hover:-translate-y-1">
+export function PinCard({ pin, badges, select }: PinCardProps) {
+  const card = (
+      <Card className={`group overflow-hidden border-border bg-card hover:border-magic-gold hover:shadow-xl hover:shadow-primary/10 transition-all duration-300 hover:-translate-y-1 ${select?.checked ? 'ring-4 ring-primary' : ''}`}>
         <div className="relative aspect-square w-full overflow-hidden bg-muted">
           {pin.photos[0] ? (
             <img
@@ -61,6 +62,20 @@ export function PinCard({ pin, badges }: PinCardProps) {
           </div>
         </CardHeader>
       </Card>
-    </Link>
+  );
+
+  if (!select) return <Link href={`/pins/${pin.id}`}>{card}</Link>;
+  return (
+    <label className="relative block cursor-pointer">
+      <input
+        type="checkbox"
+        className="absolute left-3 top-3 z-10 h-6 w-6"
+        aria-label={`Select ${pin.title}`}
+        checked={select.checked}
+        disabled={select.disabled}
+        onChange={select.onToggle}
+      />
+      {card}
+    </label>
   );
 }

@@ -83,6 +83,11 @@ export const addToCollectionSchema = collectionItemInputSchema.extend({
   pinId: z.string().min(1),
 });
 
+export const bulkAddToCollectionSchema = z.object({
+  kind: z.enum(['OWNED', 'WISHLIST']),
+  pinIds: z.array(z.string().min(1).max(100)).min(1).max(100),
+});
+
 // Changing a kind (owned <-> wishlist) is done by removing and re-adding
 export const updateCollectionItemSchema = itemFields.partial();
 
