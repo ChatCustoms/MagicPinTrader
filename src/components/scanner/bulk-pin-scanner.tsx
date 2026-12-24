@@ -26,9 +26,10 @@ import {
   type Sensitivity,
 } from '@/lib/scanner/types';
 import {
-  addBox, confirmBox, fromDetected, mergeBoxes, rotateBoxes, setRemoved, splitBox, summarize, typicalSize,
+  addBox, confirmBox, fromDetected, mergeBoxes, setRemoved, splitBox, summarize, typicalSize,
   type EditBox,
 } from '@/lib/scanner/boxes';
+import { commitBoxes, dropStep, emptyEdit, rotateEdit, saveStep, undoEdit, type EditState } from '@/lib/scanner/history';
 import { BoxEditor, type EditMode } from './box-editor';
 import { CropGallery, type Crop } from './crop-gallery';
 import { cropBox, DEFAULT_CROP_PADDING } from '@/lib/scanner/crop';
@@ -45,8 +46,6 @@ const STAGE_TEXT: Record<DetectStage | 'preparing', string> = {
   detecting: 'Detecting potential pins…',
 };
 
-const MAX_UNDO = 50;
-
 interface Props {
   // False while hidden (Add many is working on a round): no shortcuts
   active: boolean;
@@ -62,7 +61,6 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
 
   const [stage, setStage] = useState<Stage>('pick');
   const [photo, setPhoto] = useState<LoadedPhoto | null>(null);
-  const [rotation, setRotation] = useState<Rotation>(0);
   const [preview, setPreview] = useState<string | null>(null);
   const [method, setMethod] = useState<DetectMethod>(DETECT_METHODS[0].id);
   const [sensitivity, setSensitivity] = useState<Sensitivity>(DETECT_METHODS[0].defaultSensitivity);
@@ -70,9 +68,12 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   const [lastRun, setLastRun] = useState<{ found: number; ms: number; tooMany: boolean } | null>(null);
   const [zoom, setZoom] = useState(1);
 
-  // The boxes being edited, with an undo history of earlier versions
-  const [boxes, setBoxes] = useState<EditBox[]>([]);
-  const [history, setHistory] = useState<EditBox[][]>([]);
+  // The boxes being edited and the photo's rotation, with an undo history
+  // of earlier versions of both (src/lib/scanner/history.ts)
+  const [edit, setEdit] = useState<EditState>(() => emptyEdit());
+  const { boxes, rotation, history } = edit;
+  // While dragging: the boxes change, no undo step (begin saved one)
+  const setBoxes = useCallback((next: EditBox[]) => setEdit((s) => ({ ...s, boxes: next })), []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<EditMode>('select');
 
@@ -117,24 +118,18 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
 
   // ---- Editing with undo ---------------------------------------------------
 
-  // Saves the current boxes as an undo step (before a change)
-  const begin = useCallback(() => {
-    setHistory((h) => [...h.slice(-(MAX_UNDO - 1)), boxes]);
-  }, [boxes]);
+  // Saves the current boxes and rotation as an undo step (before a drag)
+  const begin = useCallback(() => setEdit(saveStep), []);
+  // A drag cancelled by a pinch: forget the step it saved
+  const cancelStep = useCallback(() => setEdit(dropStep), []);
 
   // A complete change: one undo step
-  const commit = useCallback(
-    (next: EditBox[]) => {
-      begin();
-      setBoxes(next);
-    },
-    [begin]
-  );
+  const commit = useCallback((next: EditBox[]) => setEdit((s) => commitBoxes(s, next)), []);
 
+  // Back one step: boxes and rotation together
   const undo = () => {
     if (history.length === 0) return;
-    setBoxes(history[history.length - 1]);
-    setHistory((h) => h.slice(0, -1));
+    setEdit(undoEdit);
     setSelectedId(null);
     setMode('select');
   };
@@ -188,9 +183,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
       const loaded = await loadPhoto(file);
       dropCrops();
       setPhoto(loaded);
-      setRotation(0);
-      setBoxes([]);
-      setHistory([]);
+      setEdit(emptyEdit());
       setSelectedId(null);
       setMode('select');
       setLastRun(null);
@@ -202,11 +195,8 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     }
   };
 
-  // Boxes turn with the photo, so edits are kept
-  const rotate = (by: 90 | -90) => {
-    setRotation((r) => (((r + by + 360) % 360) as Rotation));
-    if (boxes.length > 0) commit(rotateBoxes(boxes, by));
-  };
+  // Boxes turn with the photo, so edits are kept (one undo step)
+  const rotate = (by: 90 | -90) => setEdit((s) => rotateEdit(s, by));
 
   const findPins = async (m = method, s = sensitivity) => {
     if (!photo) return;
@@ -254,8 +244,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     dropCrops(); // also forgets which pins were sent
     setPhoto(null);
     setPreview(null);
-    setBoxes([]);
-    setHistory([]);
+    setEdit((s) => ({ ...s, boxes: [], history: [] }));
     setSelectedId(null);
     setLastRun(null);
     setStage('pick');
@@ -518,6 +507,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             onTapBox={onTapBox}
             onAddAt={onAddAt}
             begin={begin}
+            cancelStep={cancelStep}
             onChange={setBoxes}
           />
 

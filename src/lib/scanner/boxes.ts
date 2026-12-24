@@ -117,6 +117,19 @@ export function typicalSize(list: EditBox[]): { w: number; h: number } {
   return { w: mid(live.map((b) => b.w)), h: mid(live.map((b) => b.h)) };
 }
 
+// Stacking order for drawing (1 = bottom): removed boxes lowest, then live
+// boxes from largest to smallest, so a small box inside a big one (often
+// several pins found as one) is on top and can still be tapped, and removed
+// boxes never cover live ones. Ties keep list order. The list itself, and
+// with it the box numbers and keyboard order, is not changed.
+export function stackOrder(list: EditBox[]): Map<string, number> {
+  const order = list
+    .map((b, i) => ({ b, i }))
+    .sort((p, q) =>
+      Number(q.b.removed) - Number(p.b.removed) || q.b.w * q.b.h - p.b.w * p.b.h || p.i - q.i);
+  return new Map(order.map((o, rank) => [o.b.id, rank + 1]));
+}
+
 export function summarize(list: EditBox[]) {
   const live = list.filter((b) => !b.removed);
   return {

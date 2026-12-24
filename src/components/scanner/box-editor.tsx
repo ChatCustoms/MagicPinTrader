@@ -6,12 +6,14 @@
 // the finger (touch-action: none); everywhere else a swipe scrolls the
 // zoomed photo, so panning still works.
 //
-// All changes go through onChange; `begin` is called once before a drag so
-// the parent can save an undo step for the whole drag, not every move.
+// All changes go through onChange; `begin` is called once when a drag
+// really starts (past a few pixels, so taps never count) so the parent can
+// save an undo step for the whole drag, not every move. A pinch during a
+// drag puts the box back and calls `cancelStep` to drop that step.
 
 import { useRef } from 'react';
-import type { Corner, EditBox } from '@/lib/scanner/boxes';
-import { moveBox, resizeBox } from '@/lib/scanner/boxes';
+import { stackOrder, type Corner, type EditBox } from '@/lib/scanner/boxes';
+import { cancelDrag, dragTo, pressBox, type DragState } from '@/lib/scanner/drag';
 import { usePinchZoom } from './use-pinch-zoom';
 
 export type EditMode = 'select' | 'add' | 'merge';
@@ -27,17 +29,8 @@ interface Props {
   onTapBox: (id: string) => void; // used in merge mode
   onAddAt: (x: number, y: number) => void; // add mode: tap position (0..1)
   begin: () => void;
+  cancelStep: () => void; // drops the undo step saved by begin
   onChange: (boxes: EditBox[]) => void;
-}
-
-interface Drag {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  startBoxes: EditBox[];
-  id: string;
-  corner: Corner | null; // null: moving the whole box
-  moved: boolean;
 }
 
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
@@ -45,10 +38,14 @@ const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
 export function BoxEditor(props: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const drag = useRef<Drag | null>(null);
-  // A second finger turns a drag into a pinch: stop dragging the box
+  const drag = useRef<DragState | null>(null);
+  // A second finger turns a drag into a pinch: stop dragging the box, and
+  // if it had already moved, put it back and forget its undo step
   usePinchZoom(scroller, props.zoom, props.onZoom, () => {
+    const cancel = cancelDrag(drag.current);
     drag.current = null;
+    if (cancel.restore) props.onChange(cancel.restore);
+    if (cancel.dropStep) props.cancelStep();
   });
   // A drag ends with a click; this stops that click from (de)selecting
   const justDragged = useRef(false);
@@ -58,31 +55,27 @@ export function BoxEditor(props: Props) {
     return was;
   };
 
-  const fraction = (dxPx: number, dyPx: number) => {
-    const rect = surface.current!.getBoundingClientRect();
-    return { dx: dxPx / rect.width, dy: dyPx / rect.height };
-  };
-
   const startDrag = (e: React.PointerEvent, id: string, corner: Corner | null) => {
     e.stopPropagation();
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    props.begin();
-    drag.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startBoxes: props.boxes, id, corner, moved: false };
+    // No undo step yet: only once the press turns into a drag (dragTo)
+    drag.current = pressBox(e.pointerId, e.clientX, e.clientY, props.boxes, id, corner);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
-    if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) > 3) d.moved = true;
-    const { dx, dy } = fraction(e.clientX - d.startX, e.clientY - d.startY);
-    // Always from the starting position, so rounding never builds up
-    props.onChange(d.corner ? resizeBox(d.startBoxes, d.id, d.corner, dx, dy) : moveBox(d.startBoxes, d.id, dx, dy));
+    const rect = surface.current!.getBoundingClientRect();
+    const step = dragTo(d, e.clientX, e.clientY, rect.width, rect.height);
+    drag.current = step.state;
+    if (step.begin) props.begin();
+    if (step.boxes) props.onChange(step.boxes);
   };
 
   const endDrag = (e: React.PointerEvent) => {
     if (drag.current?.pointerId !== e.pointerId) return;
-    justDragged.current = drag.current.moved;
+    justDragged.current = drag.current.began;
     drag.current = null;
   };
 
@@ -97,11 +90,12 @@ export function BoxEditor(props: Props) {
   };
 
   let number = 0;
+  const stack = stackOrder(props.boxes);
   return (
     <div ref={scroller} className="max-h-[70vh] overflow-auto rounded-lg border border-border bg-muted">
       <div
         ref={surface}
-        className={`relative ${props.mode === 'add' ? 'cursor-crosshair' : ''}`}
+        className={`relative isolate ${props.mode === 'add' ? 'cursor-crosshair' : ''}`}
         style={{ width: `${props.zoom * 100}%` }}
         onClick={onSurfaceClick}
         onPointerMove={onPointerMove}
@@ -151,9 +145,12 @@ export function BoxEditor(props: Props) {
               }}
               onPointerDown={canDrag ? (e) => startDrag(e, b.id, null) : undefined}
               className={`absolute rounded-sm border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.55)] ${style} ${
-                selected ? 'z-10 ring-2 ring-primary ring-offset-1 bg-primary/15' : ''
+                selected ? 'ring-2 ring-primary ring-offset-1 bg-primary/15' : ''
               } ${canDrag ? 'cursor-move' : ''}`}
               style={{
+                // Smaller boxes above bigger ones, removed ones lowest; the
+                // selected box above all, so its corner handles can be reached
+                zIndex: selected ? props.boxes.length + 1 : stack.get(b.id),
                 left: `${b.x * 100}%`,
                 top: `${b.y * 100}%`,
                 width: `${b.w * 100}%`,
