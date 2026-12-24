@@ -10,10 +10,21 @@
 // really starts (past a few pixels, so taps never count) so the parent can
 // save an undo step for the whole drag, not every move. A pinch during a
 // drag puts the box back and calls `cancelStep` to drop that step.
+//
+// Touch (P3): handles have 44 px touch areas around a smaller visible dot;
+// edge handles appear when the box is big enough on screen; on a small box
+// the corner areas sit outside it so the box itself stays draggable. A
+// selected box that fills much of the view doesn't take one-finger touches
+// (so the photo can still be panned); it is moved by its move grip instead.
+// On touch screens an action bar (`actions`) sits next to the selected box.
 
-import { useRef } from 'react';
-import { stackOrder, type Corner, type EditBox } from '@/lib/scanner/boxes';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Move } from 'lucide-react';
+import { stackOrder, type Corner, type EditBox, type Edge, type Handle } from '@/lib/scanner/boxes';
 import { cancelDrag, dragTo, pressBox, type DragState } from '@/lib/scanner/drag';
+import {
+  actionBarPosition, barGap, handleLayout, isLargeOnScreen, PHOTO_PAD_PX, TOUCH_PX, type HandleLayout,
+} from '@/lib/scanner/touch-layout';
 import { usePinchZoom } from './use-pinch-zoom';
 
 export type EditMode = 'select' | 'add' | 'merge';
@@ -31,9 +42,54 @@ interface Props {
   begin: () => void;
   cancelStep: () => void; // drops the undo step saved by begin
   onChange: (boxes: EditBox[]) => void;
+  actions?: ReactNode; // buttons for the selected box (touch screens)
 }
 
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
+
+const CURSOR: Record<Handle, string> = {
+  nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
+  n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
+};
+
+// An element's size, kept up to date (zoom, rotation, window size)
+function useSize(el: HTMLElement | null) {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    if (!el) return;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return size;
+}
+
+// Where a handle's touch area and visible dot go, as CSS for the area
+function handleStyle(h: Handle, layout: HandleLayout): React.CSSProperties {
+  const x = h.includes('w') ? 0 : h.includes('e') ? 100 : 50;
+  const y = h.includes('n') ? 0 : h.includes('s') ? 100 : 50;
+  // Centred on the corner or edge, or (small box) just outside the corner
+  const tx = layout.outside && h.length === 2 ? (x === 0 ? -100 : 0) : -50;
+  const ty = layout.outside && h.length === 2 ? (y === 0 ? -100 : 0) : -50;
+  return {
+    left: `${x}%`, top: `${y}%`, width: TOUCH_PX, height: TOUCH_PX,
+    transform: `translate(${tx}%, ${ty}%)`, touchAction: 'none', cursor: CURSOR[h],
+  };
+}
+
+// The visible dot inside the touch area: on the box's corner or edge
+function dotStyle(h: Handle, layout: HandleLayout): React.CSSProperties {
+  const corner = h.length === 2;
+  const pos = (low: boolean) => (layout.outside && corner ? (low ? '100%' : '0%') : '50%');
+  return {
+    left: pos(h.includes('w')), top: pos(h.includes('n')),
+    transform: 'translate(-50%, -50%)',
+    width: corner ? 20 : h === 'n' || h === 's' ? 24 : 12,
+    height: corner ? 20 : h === 'n' || h === 's' ? 12 : 24,
+  };
+}
 
 export function BoxEditor(props: Props) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -46,7 +102,16 @@ export function BoxEditor(props: Props) {
     drag.current = null;
     if (cancel.restore) props.onChange(cancel.restore);
     if (cancel.dropStep) props.cancelStep();
-  });
+  }, PHOTO_PAD_PX);
+  // Sizes on screen: the photo, the visible area, and the action bar
+  const [photoEl, setPhotoEl] = useState<HTMLDivElement | null>(null);
+  const [viewEl, setViewEl] = useState<HTMLDivElement | null>(null);
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const photoSize = useSize(photoEl);
+  const viewSize = useSize(viewEl);
+  const barSize = useSize(bar);
+  const scrollerRef = useCallback((n: HTMLDivElement | null) => { scroller.current = n; setViewEl(n); }, []);
+  const surfaceRef = useCallback((n: HTMLDivElement | null) => { surface.current = n; setPhotoEl(n); }, []);
   // A drag ends with a click; this stops that click from (de)selecting
   const justDragged = useRef(false);
   const swallowClick = () => {
@@ -55,12 +120,25 @@ export function BoxEditor(props: Props) {
     return was;
   };
 
-  const startDrag = (e: React.PointerEvent, id: string, corner: Corner | null) => {
+  const startDrag = (e: React.PointerEvent, id: string, corner: Handle | null) => {
     e.stopPropagation();
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     // No undo step yet: only once the press turns into a drag (dragTo)
     drag.current = pressBox(e.pointerId, e.clientX, e.clientY, props.boxes, id, corner);
+  };
+
+  // Handles and the move grip say which box and which handle they belong to
+  const onHandleDown = (e: React.PointerEvent<HTMLElement>) => {
+    const { box, handle } = e.currentTarget.dataset;
+    if (box) startDrag(e, box, handle && handle !== 'move' ? (handle as Handle) : null);
+  };
+
+  // Nor taps on a handle or the grip; the click that ends a drag from one
+  // of them is used up here, so the next tap isn't ignored
+  const onHandleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    swallowClick();
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -91,12 +169,33 @@ export function BoxEditor(props: Props) {
 
   let number = 0;
   const stack = stackOrder(props.boxes);
+  const selectedBox = props.boxes.find((b) => b.id === props.selectedId) ?? null;
+  // The selected box on screen
+  const sel = selectedBox && {
+    left: selectedBox.x * photoSize.w, top: selectedBox.y * photoSize.h,
+    width: selectedBox.w * photoSize.w, height: selectedBox.h * photoSize.h,
+  };
+  const layout = handleLayout(sel?.width ?? 0, sel?.height ?? 0);
+  const large = !!sel && isLargeOnScreen(sel.width, sel.height, viewSize.w, viewSize.h);
+  const barAt = sel && actionBarPosition(sel, photoSize.w, photoSize.h, barSize.w, barSize.h, barGap(layout));
+  const handles: Handle[] = [
+    ...CORNERS,
+    ...(layout.edgesTopBottom ? (['n', 's'] as Edge[]) : []),
+    ...(layout.edgesLeftRight ? (['w', 'e'] as Edge[]) : []),
+  ];
+  // Taps on the action bar mustn't (de)select boxes
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+
   return (
-    <div ref={scroller} className="max-h-[70vh] overflow-auto rounded-lg border border-border bg-muted">
+    <div ref={scrollerRef} className="max-h-[70vh] overflow-auto rounded-lg border border-border bg-muted">
+      {/* Padding around the photo (it doesn't zoom) keeps edge handles in view */}
+      <div style={{
+        width: `calc(${props.zoom} * (100% - ${2 * PHOTO_PAD_PX}px) + ${2 * PHOTO_PAD_PX}px)`,
+        padding: PHOTO_PAD_PX,
+      }}>
       <div
-        ref={surface}
+        ref={surfaceRef}
         className={`relative isolate ${props.mode === 'add' ? 'cursor-crosshair' : ''}`}
-        style={{ width: `${props.zoom * 100}%` }}
         onClick={onSurfaceClick}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
@@ -123,6 +222,8 @@ export function BoxEditor(props: Props) {
                 ? 'bg-sky-400 text-black'
                 : 'bg-secondary text-secondary-foreground';
           const canDrag = selected && !b.removed && props.mode === 'select';
+          // A large selected box lets one finger pan the photo (not on a mouse)
+          const takesTouch = canDrag && !large;
           return (
             <div
               key={b.id}
@@ -143,7 +244,10 @@ export function BoxEditor(props: Props) {
                   props.onSelect(selected ? null : b.id);
                 }
               }}
-              onPointerDown={canDrag ? (e) => startDrag(e, b.id, null) : undefined}
+              onPointerDown={canDrag ? (e) => {
+                if (large && e.pointerType === 'touch') return; // pan; move with the grip
+                startDrag(e, b.id, null);
+              } : undefined}
               className={`absolute rounded-sm border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.55)] ${style} ${
                 selected ? 'ring-2 ring-primary ring-offset-1 bg-primary/15' : ''
               } ${canDrag ? 'cursor-move' : ''}`}
@@ -155,31 +259,63 @@ export function BoxEditor(props: Props) {
                 top: `${b.y * 100}%`,
                 width: `${b.w * 100}%`,
                 height: `${b.h * 100}%`,
-                touchAction: canDrag ? 'none' : 'manipulation',
+                touchAction: takesTouch ? 'none' : 'manipulation',
               }}
             >
               <span className={`pointer-events-none absolute -left-0.5 -top-0.5 rounded-br px-1 text-[10px] font-bold leading-4 ${badge}`}>
                 {label}
               </span>
               {canDrag &&
-                CORNERS.map((c) => (
+                handles.map((h) => (
                   <span
-                    key={c}
+                    key={h}
                     aria-hidden
-                    onPointerDown={(e) => startDrag(e, b.id, c)}
-                    className="absolute h-6 w-6 rounded-full border-2 border-white bg-primary shadow"
-                    style={{
-                      left: c.endsWith('w') ? 0 : '100%',
-                      top: c.startsWith('n') ? 0 : '100%',
-                      transform: 'translate(-50%, -50%)',
-                      touchAction: 'none',
-                      cursor: c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize',
-                    }}
-                  />
+                    data-box={b.id}
+                    data-handle={h}
+                    onPointerDown={onHandleDown}
+                    onClick={onHandleClick}
+                    className="absolute"
+                    style={handleStyle(h, layout)}
+                  >
+                    <span className="pointer-events-none absolute rounded-full border-2 border-white bg-primary shadow"
+                      style={dotStyle(h, layout)} />
+                  </span>
                 ))}
+              {canDrag && large && (
+                <span
+                  aria-hidden
+                  data-box={b.id}
+                  data-handle="move"
+                  onPointerDown={onHandleDown}
+                  onClick={onHandleClick}
+                  className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 cursor-move items-center justify-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow"
+                  style={{ width: TOUCH_PX, height: TOUCH_PX, touchAction: 'none' }}
+                >
+                  <Move className="h-5 w-5" />
+                </span>
+              )}
             </div>
           );
         })}
+
+        {/* Actions for the selected box, next to it (touch screens only) */}
+        {props.actions && barAt && (
+          <div
+            ref={setBar}
+            role="toolbar"
+            aria-label="Selected box"
+            onClick={stop}
+            onPointerDown={stop}
+            className="absolute hidden items-center gap-1 rounded-lg border border-border bg-background/95 p-1 shadow-lg pointer-coarse:flex"
+            style={{
+              left: barAt.left, top: barAt.top, zIndex: props.boxes.length + 2,
+              visibility: barSize.w ? 'visible' : 'hidden', touchAction: 'manipulation',
+            }}
+          >
+            {props.actions}
+          </div>
+        )}
+      </div>
       </div>
     </div>
   );

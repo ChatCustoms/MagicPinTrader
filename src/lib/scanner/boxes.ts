@@ -45,15 +45,18 @@ export function moveBox(list: EditBox[], id: string, dx: number, dy: number): Ed
 }
 
 export type Corner = 'nw' | 'ne' | 'sw' | 'se';
+export type Edge = 'n' | 's' | 'e' | 'w';
+export type Handle = Corner | Edge;
 
-// Drags one corner; the opposite corner stays put
-export function resizeBox(list: EditBox[], id: string, corner: Corner, dx: number, dy: number): EditBox[] {
+// Drags one corner (the opposite corner stays put) or one edge (only that
+// side moves, so the box changes size in one direction)
+export function resizeBox(list: EditBox[], id: string, handle: Handle, dx: number, dy: number): EditBox[] {
   return replace(list, id, (b) => {
     let left = b.x, top = b.y, right = b.x + b.w, bottom = b.y + b.h;
-    if (corner === 'nw' || corner === 'sw') left = clamp(left + dx, 0, right - MIN_SIZE);
-    else right = clamp(right + dx, left + MIN_SIZE, 1);
-    if (corner === 'nw' || corner === 'ne') top = clamp(top + dy, 0, bottom - MIN_SIZE);
-    else bottom = clamp(bottom + dy, top + MIN_SIZE, 1);
+    if (handle.includes('w')) left = clamp(left + dx, 0, right - MIN_SIZE);
+    else if (handle.includes('e')) right = clamp(right + dx, left + MIN_SIZE, 1);
+    if (handle.includes('n')) top = clamp(top + dy, 0, bottom - MIN_SIZE);
+    else if (handle.includes('s')) bottom = clamp(bottom + dy, top + MIN_SIZE, 1);
     return { ...b, x: left, y: top, w: right - left, h: bottom - top, source: 'manual', flag: undefined };
   });
 }

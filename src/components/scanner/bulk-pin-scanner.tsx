@@ -13,7 +13,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   Camera, Check, Combine, ImageIcon, Loader2, Plus, RotateCcw, RotateCw, ScanSearch, ShieldCheck, SplitSquareHorizontal,
-  Redo2, Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut,
+  Redo2, Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { loadPhoto, previewUrl, detectionPixels, ScannerImageError, type LoadedPhoto } from '@/lib/scanner/image';
 import { detectPins, DetectCancelled, stopScanner } from '@/lib/scanner/detect-client';
@@ -42,6 +42,17 @@ type Stage = 'pick' | 'opening' | 'preview' | 'detecting' | 'results' | 'cutting
 
 // Padding choices for the pin images (share of the pin's longer side)
 const PADDINGS = [0, 0.04, DEFAULT_CROP_PADDING, 0.12, 0.16];
+
+// Buttons are 44 px tall on touch screens (easier to hit), as on desktop otherwise
+const TOUCH = 'pointer-coarse:h-11 pointer-coarse:min-w-11';
+
+interface BoxAction {
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  run: () => void;
+  quiet?: boolean; // Done: a plain button
+}
 
 // Arrow keys: which way each moves the selected box
 const ARROWS: Record<string, [number, number]> = {
@@ -159,6 +170,25 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     commit(setRemoved(boxes, selectedId, true));
     setSelectedId(null);
   }, [boxes, commit, selectedId]);
+
+  // What can be done to the selected box: shown in the toolbar above the
+  // photo, and (touch screens) in a bar next to the box
+  const boxActions: BoxAction[] = !selected ? [] : selected.removed ? [
+    { key: 'restore', label: 'Restore', icon: Undo, run: () => commit(setRemoved(boxes, selected.id, false)) },
+    { key: 'done', label: 'Done', icon: X, run: () => setSelectedId(null), quiet: true },
+  ] : [
+    { key: 'remove', label: 'Remove', icon: Trash2, run: removeSelected },
+    { key: 'split', label: 'Split in two', icon: SplitSquareHorizontal, run: () => {
+      const r = splitBox(boxes, selected.id);
+      commit(r.list);
+      setSelectedId(r.id);
+    } },
+    { key: 'join', label: 'Join with…', icon: Combine, run: () => setMode('merge') },
+    ...(selected.flag
+      ? [{ key: 'ok', label: 'Looks right', icon: Check, run: () => commit(confirmBox(boxes, selected.id)) }]
+      : []),
+    { key: 'done', label: 'Done', icon: X, run: () => setSelectedId(null), quiet: true },
+  ];
 
   // Desktop shortcuts: Delete removes the selected box, Escape cancels,
   // Ctrl/Cmd+Z undoes, Shift+Ctrl/Cmd+Z or Ctrl+Y redoes, and the arrow keys
@@ -464,29 +494,29 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
         <>
           {/* View controls */}
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => rotate(-90)} disabled={busy} aria-label="Rotate left">
+            <Button size="sm" variant="outline" onClick={() => rotate(-90)} disabled={busy} aria-label="Rotate left" className={TOUCH}>
               <RotateCcw className="h-4 w-4" />
             </Button>
-            <Button size="sm" variant="outline" onClick={() => rotate(90)} disabled={busy} aria-label="Rotate right">
+            <Button size="sm" variant="outline" onClick={() => rotate(90)} disabled={busy} aria-label="Rotate right" className={TOUCH}>
               <RotateCw className="h-4 w-4" />
             </Button>
             <Button size="sm" variant="outline" onClick={() => setZoom(zoomOut(zoom))}
-              disabled={zoom <= MIN_ZOOM + 0.01} aria-label="Zoom out">
+              disabled={zoom <= MIN_ZOOM + 0.01} aria-label="Zoom out" className={TOUCH}>
               <ZoomOut className="h-4 w-4" />
             </Button>
             <span className="w-10 text-center text-sm tabular-nums">{Math.round(zoom * 100)}%</span>
             <Button size="sm" variant="outline" onClick={() => setZoom(zoomIn(zoom))}
-              disabled={zoom >= MAX_ZOOM - 0.01} aria-label="Zoom in">
+              disabled={zoom >= MAX_ZOOM - 0.01} aria-label="Zoom in" className={TOUCH}>
               <ZoomIn className="h-4 w-4" />
             </Button>
             {editing && (
-              <Button size="sm" variant="outline" onClick={undo} disabled={history.length === 0} className="ml-auto"
+              <Button size="sm" variant="outline" onClick={undo} disabled={history.length === 0} className={`ml-auto ${TOUCH}`}
                 title="Undo (Ctrl+Z or ⌘Z)">
                 <Undo2 className="mr-1 h-4 w-4" /> Undo
               </Button>
             )}
             {editing && (
-              <Button size="sm" variant="outline" onClick={redo} disabled={future.length === 0}
+              <Button size="sm" variant="outline" onClick={redo} disabled={future.length === 0} className={TOUCH}
                 title="Redo (Shift+Ctrl+Z, Ctrl+Y or Shift+⌘Z)">
                 <Redo2 className="mr-1 h-4 w-4" /> Redo
               </Button>
@@ -499,45 +529,23 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
               {mode === 'add' ? (
                 <>
                   <span className="font-medium text-primary">Tap the photo where a pin was missed.</span>
-                  <Button size="sm" variant="ghost" onClick={() => setMode('select')}>Cancel</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setMode('select')} className={TOUCH}>Cancel</Button>
                 </>
               ) : mode === 'merge' ? (
                 <>
                   <span className="font-medium text-primary">Tap the box to join with the selected one.</span>
-                  <Button size="sm" variant="ghost" onClick={() => setMode('select')}>Cancel</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setMode('select')} className={TOUCH}>Cancel</Button>
                 </>
               ) : selected ? (
-                selected.removed ? (
-                  <Button size="sm" variant="outline" onClick={() => commit(setRemoved(boxes, selected.id, false))}>
-                    <Undo className="mr-1 h-4 w-4" /> Restore
+                boxActions.map((a) => (
+                  <Button key={a.key} size="sm" variant={a.quiet ? 'ghost' : 'outline'} onClick={a.run} className={TOUCH}>
+                    {!a.quiet && <a.icon className="mr-1 h-4 w-4" />} {a.label}
                   </Button>
-                ) : (
-                  <>
-                    <Button size="sm" variant="outline" onClick={removeSelected}>
-                      <Trash2 className="mr-1 h-4 w-4" /> Remove
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => {
-                      const r = splitBox(boxes, selected.id);
-                      commit(r.list);
-                      setSelectedId(r.id);
-                    }}>
-                      <SplitSquareHorizontal className="mr-1 h-4 w-4" /> Split in two
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setMode('merge')}>
-                      <Combine className="mr-1 h-4 w-4" /> Join with…
-                    </Button>
-                    {selected.flag && (
-                      <Button size="sm" variant="outline" onClick={() => commit(confirmBox(boxes, selected.id))}>
-                        <Check className="mr-1 h-4 w-4" /> Looks right
-                      </Button>
-                    )}
-                    <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>Done</Button>
-                  </>
-                )
+                ))
               ) : (
                 <>
                   <Button size="sm" onClick={() => setMode('add')}
-                    className="bg-secondary text-secondary-foreground hover:bg-accent">
+                    className={`bg-secondary text-secondary-foreground hover:bg-accent ${TOUCH}`}>
                     <Plus className="mr-1 h-4 w-4" /> Add a pin
                   </Button>
                   <span className="text-muted-foreground">Tap a box to move, resize, remove, split or join it.</span>
@@ -557,6 +565,12 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             onSelect={editing ? setSelectedId : () => {}}
             onTapBox={onTapBox}
             onAddAt={onAddAt}
+            actions={editing && mode === 'select' && boxActions.length > 0 ? boxActions.map((a) => (
+              <Button key={a.key} size="icon" variant={a.quiet ? 'ghost' : 'outline'} onClick={a.run}
+                aria-label={a.label} title={a.label} className="size-11">
+                <a.icon className="h-5 w-5" />
+              </Button>
+            )) : undefined}
             begin={begin}
             cancelStep={cancelStep}
             onChange={setBoxes}

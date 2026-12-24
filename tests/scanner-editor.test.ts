@@ -1,12 +1,15 @@
 // Bulk Pin Scanner box editor (Phase 5, P1): regression tests for the four
 // editor bugs. Pure logic only: the editor component calls these functions.
 import { describe, expect, it } from 'vitest';
-import { fromDetected, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
+import { fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
 import { cancelDrag, dragTo, DRAG_THRESHOLD_PX, pressBox } from '@/lib/scanner/drag';
 import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, MAX_UNDO, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
   saveStep, undoEdit, type EditState,
 } from '@/lib/scanner/history';
+import {
+  actionBarPosition, barGap, handleLayout, isLargeOnScreen, PHOTO_PAD_PX, pinchAnchor, pinchScroll, TOUCH_PX,
+} from '@/lib/scanner/touch-layout';
 
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h, score: 1 });
 const detected = () => fromDetected([box(0.1, 0.1, 0.2, 0.2), box(0.5, 0.5, 0.1, 0.1)]);
@@ -303,5 +306,118 @@ describe('P2: undo and redo keep the selection when they can', () => {
     // a removed box still exists (it can be restored), so it stays selected
     const removed = commitBoxes(start, setRemoved(start.boxes, id, true));
     expect(keepSelection(removed.boxes, id)).toBe(id);
+  });
+});
+
+// ---- Phase 5, P3: touch layout ------------------------------------------
+
+describe('P3: edge handles resize in one direction only', () => {
+  const one = () => fromDetected([box(0.2, 0.2, 0.4, 0.4)]);
+  it('each edge moves only its own side', () => {
+    const [b] = one();
+    const n = resizeBox([b], b.id, 'n', 0.1, 0.05)[0];
+    expect(n.x).toBeCloseTo(b.x); // sideways movement ignored
+    expect(n.w).toBeCloseTo(b.w);
+    expect(n.y).toBeCloseTo(0.25);
+    expect(n.y + n.h).toBeCloseTo(0.6);
+    const e = resizeBox([b], b.id, 'e', 0.1, 0.3)[0];
+    expect(e.y).toBeCloseTo(b.y);
+    expect(e.h).toBeCloseTo(b.h);
+    expect(e.x).toBeCloseTo(b.x);
+    expect(e.w).toBeCloseTo(0.5);
+    const s = resizeBox([b], b.id, 's', 0, -0.1)[0];
+    expect(s.h).toBeCloseTo(0.3);
+    expect(s.y).toBeCloseTo(b.y);
+    const w = resizeBox([b], b.id, 'w', -0.5, 0)[0];
+    expect(w.x).toBe(0); // stops at the photo's side
+    expect(w.x + w.w).toBeCloseTo(0.6);
+  });
+  it('corners still move two sides, as before', () => {
+    const [b] = one();
+    const r = resizeBox([b], b.id, 'nw', 0.1, 0.1)[0];
+    expect(r.x).toBeCloseTo(0.3);
+    expect(r.y).toBeCloseTo(0.3);
+    expect(r.x + r.w).toBeCloseTo(0.6);
+    expect(r.y + r.h).toBeCloseTo(0.6);
+  });
+  it('an edge never makes the box smaller than the minimum', () => {
+    const [b] = one();
+    expect(resizeBox([b], b.id, 'e', -1, 0)[0].w).toBeCloseTo(MIN_SIZE);
+  });
+  it('an edge drag waits for the drag threshold too', () => {
+    const start = commitBoxes(emptyEdit(), one());
+    const id = start.boxes[0].id;
+    const d = pressBox(1, 100, 100, start.boxes, id, 'e');
+    expect(dragTo(d, 103, 100, W, H).boxes).toBeNull();
+    const moved = dragTo(d, 200, 150, W, H).boxes![0];
+    expect(moved.w).toBeCloseTo(0.5);
+    expect(moved.h).toBeCloseTo(0.4);
+  });
+});
+
+describe('P3: handle layout', () => {
+  it('a small box gets its corner handles outside it and no edge handles', () => {
+    expect(handleLayout(60, 200)).toEqual({ outside: true, edgesTopBottom: false, edgesLeftRight: false });
+    expect(handleLayout(2 * TOUCH_PX - 1, 2 * TOUCH_PX - 1).outside).toBe(true);
+  });
+  it('a medium box gets centred corner handles; edges only where they fit', () => {
+    expect(handleLayout(2 * TOUCH_PX, 2 * TOUCH_PX)).toEqual({ outside: false, edgesTopBottom: false, edgesLeftRight: false });
+    expect(handleLayout(3 * TOUCH_PX, 100)).toEqual({ outside: false, edgesTopBottom: true, edgesLeftRight: false });
+    expect(handleLayout(100, 3 * TOUCH_PX)).toEqual({ outside: false, edgesTopBottom: false, edgesLeftRight: true });
+    expect(handleLayout(300, 300)).toEqual({ outside: false, edgesTopBottom: true, edgesLeftRight: true });
+  });
+  it('the action bar stays clear of the handles', () => {
+    expect(barGap(handleLayout(50, 50))).toBeGreaterThan(TOUCH_PX);
+    expect(barGap(handleLayout(200, 200))).toBeGreaterThan(TOUCH_PX / 2);
+  });
+});
+
+describe('P3: large selected boxes let the photo pan', () => {
+  it('a box covering much of the view is large; a normal pin box is not', () => {
+    expect(isLargeOnScreen(300, 300, 360, 500)).toBe(true);
+    expect(isLargeOnScreen(80, 80, 360, 500)).toBe(false);
+    expect(isLargeOnScreen(360, 40, 360, 500)).toBe(false); // a thin strip leaves room to pan
+  });
+  it('is not large before the view has been measured', () => {
+    expect(isLargeOnScreen(300, 300, 0, 0)).toBe(false);
+  });
+});
+
+describe('P3: the action bar goes next to the selected box', () => {
+  const photo = { w: 360, h: 480 };
+  it('below the box when there is room, aligned with its left side', () => {
+    expect(actionBarPosition({ left: 50, top: 100, width: 80, height: 80 }, photo.w, photo.h, 200, 52, 26))
+      .toEqual({ left: 50, top: 206 });
+  });
+  it('above the box when there is no room below', () => {
+    expect(actionBarPosition({ left: 50, top: 380, width: 80, height: 80 }, photo.w, photo.h, 200, 52, 26))
+      .toEqual({ left: 50, top: 302 });
+  });
+  it('inside the top of a box that fills the height', () => {
+    expect(actionBarPosition({ left: 0, top: 0, width: 360, height: 480 }, photo.w, photo.h, 200, 52, 26))
+      .toEqual({ left: 0, top: 4 });
+  });
+  it('never past the right side of the photo', () => {
+    expect(actionBarPosition({ left: 300, top: 100, width: 50, height: 50 }, photo.w, photo.h, 200, 52, 26).left)
+      .toBe(160);
+    // a bar wider than the photo starts at its left side
+    expect(actionBarPosition({ left: 300, top: 100, width: 50, height: 50 }, 150, photo.h, 200, 52, 26).left).toBe(0);
+  });
+});
+
+describe('P3: pinch zoom with the padding around the photo', () => {
+  it('keeps the photo point between the fingers in place', () => {
+    const scroll = 130, mid = 170, zoom = 1.5;
+    const point = pinchAnchor(scroll, mid, zoom);
+    // where that point is on screen before and after zooming to 3x
+    const onScreen = (sc: number, z: number) => point * z + PHOTO_PAD_PX - sc;
+    expect(onScreen(scroll, zoom)).toBeCloseTo(mid);
+    expect(onScreen(pinchScroll(point, 3, mid), 3)).toBeCloseTo(mid);
+  });
+  it('with no padding it is the same sum as before P3', () => {
+    const scroll = 80, mid = 120, z = 2, nz = 3.5;
+    const px = pinchAnchor(scroll, mid, z, 0);
+    expect(px).toBeCloseTo((scroll + mid) / z);
+    expect(pinchScroll(px, nz, mid, 0)).toBeCloseTo(px * nz - mid);
   });
 });

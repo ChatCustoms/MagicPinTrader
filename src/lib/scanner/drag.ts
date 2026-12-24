@@ -1,11 +1,11 @@
-// Bulk Pin Scanner: dragging a box (move) or one of its corners (resize).
+// Bulk Pin Scanner: dragging a box (move) or one of its handles (resize).
 //
 // A press only becomes a drag once the finger or mouse has travelled
 // DRAG_THRESHOLD_PX, so a tap (which always wobbles a little) never moves a
 // box and never saves an undo step. The undo step is saved at that moment
 // (`begin`), once per drag. Pure functions; the editor keeps the state.
 
-import { moveBox, resizeBox, type Corner, type EditBox } from './boxes';
+import { moveBox, resizeBox, type EditBox, type Handle } from './boxes';
 
 export const DRAG_THRESHOLD_PX = 6;
 
@@ -15,12 +15,12 @@ export interface DragState {
   startY: number;
   startBoxes: EditBox[];
   id: string;
-  corner: Corner | null; // null: moving the whole box
+  corner: Handle | null; // corner or edge being dragged; null: moving the whole box
   began: boolean; // passed the threshold: the box is being changed
 }
 
 export function pressBox(
-  pointerId: number, x: number, y: number, startBoxes: EditBox[], id: string, corner: Corner | null
+  pointerId: number, x: number, y: number, startBoxes: EditBox[], id: string, corner: Handle | null
 ): DragState {
   return { pointerId, startX: x, startY: y, startBoxes, id, corner, began: false };
 }

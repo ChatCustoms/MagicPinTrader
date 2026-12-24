@@ -10,6 +10,7 @@
 // non-passive, which is needed to stop Safari's own page zoom.
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { pinchAnchor, pinchScroll } from '@/lib/scanner/touch-layout';
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 4;
@@ -18,16 +19,19 @@ export function usePinchZoom(
   scrollRef: RefObject<HTMLDivElement | null>,
   zoom: number,
   setZoom: (z: number) => void,
-  onPinchStart?: () => void
+  onPinchStart?: () => void,
+  pad = 0 // space around the photo inside the scroll area, which doesn't scale
 ) {
   // Latest values for the long-lived touch listeners below
   const zoomRef = useRef(zoom);
   const setZoomRef = useRef(setZoom);
   const startRef = useRef(onPinchStart);
+  const padRef = useRef(pad);
   useLayoutEffect(() => {
     zoomRef.current = zoom;
     setZoomRef.current = setZoom;
     startRef.current = onPinchStart;
+    padRef.current = pad;
   });
   // Scroll position to apply once the new zoom has been laid out
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
@@ -63,7 +67,11 @@ export function usePinchZoom(
       const m = measure(e.touches);
       const z = zoomRef.current;
       // The photo point under the fingers, in zoom-1 units
-      pinch = { dist: m.dist || 1, zoom: z, px: (el.scrollLeft + m.mx) / z, py: (el.scrollTop + m.my) / z };
+      pinch = {
+        dist: m.dist || 1, zoom: z,
+        px: pinchAnchor(el.scrollLeft, m.mx, z, padRef.current),
+        py: pinchAnchor(el.scrollTop, m.my, z, padRef.current),
+      };
       startRef.current?.();
     };
     const onMove = (e: TouchEvent) => {
@@ -72,7 +80,10 @@ export function usePinchZoom(
       const m = measure(e.touches);
       const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (pinch.zoom * m.dist) / pinch.dist));
       // Keep that photo point under the fingers (which may also have moved)
-      pendingScroll.current = { left: pinch.px * z - m.mx, top: pinch.py * z - m.my };
+      pendingScroll.current = {
+        left: pinchScroll(pinch.px, z, m.mx, padRef.current),
+        top: pinchScroll(pinch.py, z, m.my, padRef.current),
+      };
       if (Math.abs(z - zoomRef.current) > 0.001) setZoomRef.current(z);
       else {
         el.scrollLeft = pendingScroll.current.left;
