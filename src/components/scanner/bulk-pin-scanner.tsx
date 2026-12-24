@@ -13,7 +13,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
   Camera, Check, Combine, ImageIcon, Loader2, Plus, RotateCcw, RotateCw, ScanSearch, ShieldCheck, SplitSquareHorizontal,
-  Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut,
+  Redo2, Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { loadPhoto, previewUrl, detectionPixels, ScannerImageError, type LoadedPhoto } from '@/lib/scanner/image';
 import { detectPins, DetectCancelled, stopScanner } from '@/lib/scanner/detect-client';
@@ -29,7 +29,10 @@ import {
   addBox, confirmBox, fromDetected, mergeBoxes, setRemoved, splitBox, summarize, typicalSize,
   type EditBox,
 } from '@/lib/scanner/boxes';
-import { commitBoxes, dropStep, emptyEdit, rotateEdit, saveStep, undoEdit, type EditState } from '@/lib/scanner/history';
+import {
+  commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
+  saveStep, undoEdit, type EditState,
+} from '@/lib/scanner/history';
 import { BoxEditor, type EditMode } from './box-editor';
 import { CropGallery, type Crop } from './crop-gallery';
 import { cropBox, DEFAULT_CROP_PADDING } from '@/lib/scanner/crop';
@@ -39,6 +42,11 @@ type Stage = 'pick' | 'opening' | 'preview' | 'detecting' | 'results' | 'cutting
 
 // Padding choices for the pin images (share of the pin's longer side)
 const PADDINGS = [0, 0.04, DEFAULT_CROP_PADDING, 0.12, 0.16];
+
+// Arrow keys: which way each moves the selected box
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+};
 
 const STAGE_TEXT: Record<DetectStage | 'preparing', string> = {
   preparing: 'Preparing photograph…',
@@ -71,7 +79,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   // The boxes being edited and the photo's rotation, with an undo history
   // of earlier versions of both (src/lib/scanner/history.ts)
   const [edit, setEdit] = useState<EditState>(() => emptyEdit());
-  const { boxes, rotation, history } = edit;
+  const { boxes, rotation, history, future } = edit;
   // While dragging: the boxes change, no undo step (begin saved one)
   const setBoxes = useCallback((next: EditBox[]) => setEdit((s) => ({ ...s, boxes: next })), []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -126,13 +134,23 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   // A complete change: one undo step
   const commit = useCallback((next: EditBox[]) => setEdit((s) => commitBoxes(s, next)), []);
 
-  // Back one step: boxes and rotation together
-  const undo = () => {
-    if (history.length === 0) return;
-    setEdit(undoEdit);
-    setSelectedId(null);
+  // Back or forward one step: boxes and rotation together. The selected box
+  // stays selected if it still exists; an unfinished Join or Add is cancelled.
+  const undo = useCallback(() => {
+    if (edit.history.length === 0) return;
+    const next = undoEdit(edit);
+    setEdit(next);
+    setSelectedId((id) => keepSelection(next.boxes, id));
     setMode('select');
-  };
+  }, [edit]);
+
+  const redo = useCallback(() => {
+    if (edit.future.length === 0) return;
+    const next = redoEdit(edit);
+    setEdit(next);
+    setSelectedId((id) => keepSelection(next.boxes, id));
+    setMode('select');
+  }, [edit]);
 
   const selected = boxes.find((b) => b.id === selectedId) ?? null;
 
@@ -142,23 +160,49 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     setSelectedId(null);
   }, [boxes, commit, selectedId]);
 
-  // Desktop shortcuts: Delete removes the selected box, Escape cancels
+  // Desktop shortcuts: Delete removes the selected box, Escape cancels,
+  // Ctrl/Cmd+Z undoes, Shift+Ctrl/Cmd+Z or Ctrl+Y redoes, and the arrow keys
+  // move the selected box (Shift for bigger steps). Off while typing in a
+  // field and while Add many has the scanner hidden.
   useEffect(() => {
     if (stage !== 'results' || !active) return;
     const onKey = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      const t = e.target;
+      const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement
+        || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
       if (typing) return;
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+      const key = e.key.toLowerCase();
+      const command = e.ctrlKey || e.metaKey;
+      if (command && !e.altKey && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && key === 'y') {
+        e.preventDefault();
+        redo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         e.preventDefault();
         removeSelected();
       } else if (e.key === 'Escape') {
         setMode('select');
         setSelectedId(null);
+      } else if (!command && !e.altKey && Object.hasOwn(ARROWS, e.key) && mode === 'select' && selected && !selected.removed) {
+        e.preventDefault(); // nudge the box instead of scrolling the photo
+        const [dx, dy] = ARROWS[e.key];
+        const step = e.shiftKey ? NUDGE_BIG : NUDGE;
+        setEdit((s) => nudgeEdit(s, selected.id, dx * step, dy * step));
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (Object.hasOwn(ARROWS, e.key)) setEdit(endNudge);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [stage, active, selectedId, removeSelected]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [stage, active, mode, selectedId, selected, removeSelected, undo, redo]);
 
   // Warn before leaving while there is marked or cut work to lose
   const hasWork = boxes.length > 0 && (stage === 'results' || stage === 'cutting' || stage === 'crops');
@@ -244,7 +288,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     dropCrops(); // also forgets which pins were sent
     setPhoto(null);
     setPreview(null);
-    setEdit((s) => ({ ...s, boxes: [], history: [] }));
+    setEdit((s) => emptyEdit(s.rotation));
     setSelectedId(null);
     setLastRun(null);
     setStage('pick');
@@ -436,8 +480,15 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
               <ZoomIn className="h-4 w-4" />
             </Button>
             {editing && (
-              <Button size="sm" variant="outline" onClick={undo} disabled={history.length === 0} className="ml-auto">
+              <Button size="sm" variant="outline" onClick={undo} disabled={history.length === 0} className="ml-auto"
+                title="Undo (Ctrl+Z or ⌘Z)">
                 <Undo2 className="mr-1 h-4 w-4" /> Undo
+              </Button>
+            )}
+            {editing && (
+              <Button size="sm" variant="outline" onClick={redo} disabled={future.length === 0}
+                title="Redo (Shift+Ctrl+Z, Ctrl+Y or Shift+⌘Z)">
+                <Redo2 className="mr-1 h-4 w-4" /> Redo
               </Button>
             )}
           </div>

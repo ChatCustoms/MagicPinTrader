@@ -3,7 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { fromDetected, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
 import { cancelDrag, dragTo, DRAG_THRESHOLD_PX, pressBox } from '@/lib/scanner/drag';
-import { commitBoxes, dropStep, emptyEdit, MAX_UNDO, rotateEdit, saveStep, undoEdit, type EditState } from '@/lib/scanner/history';
+import {
+  commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, MAX_UNDO, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
+  saveStep, undoEdit, type EditState,
+} from '@/lib/scanner/history';
 
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h, score: 1 });
 const detected = () => fromDetected([box(0.1, 0.1, 0.2, 0.2), box(0.5, 0.5, 0.1, 0.1)]);
@@ -169,5 +172,136 @@ describe('bug 4: smaller live boxes above bigger ones, removed boxes lowest', ()
     expect(z.get('b')!).toBeGreaterThan(z.get('a')!);
     expect([...z.values()].sort()).toEqual([1, 2, 3]);
     expect(list.map((b) => b.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// ---- Phase 5, P2: redo, arrow-key nudging, keeping the selection ----------
+
+describe('P2: redo', () => {
+  it('redo brings back what undo took away, boxes and rotation together', () => {
+    const found = commitBoxes(emptyEdit(), detected());
+    const turned = rotateEdit(found, 90);
+    const back = undoEdit(turned);
+    expect(back.rotation).toBe(0);
+    expect(back.future).toHaveLength(1);
+    const again = redoEdit(back);
+    expect(again.rotation).toBe(90);
+    expect(again.boxes).toEqual(turned.boxes);
+    expect(again.history).toEqual(turned.history);
+    expect(again.future).toHaveLength(0);
+  });
+
+  it('undo, undo, redo, redo walks back and forward through the same steps', () => {
+    const a = commitBoxes(emptyEdit(), detected());
+    const b = commitBoxes(a, setRemoved(a.boxes, a.boxes[0].id, true));
+    const c = commitBoxes(b, setRemoved(b.boxes, b.boxes[1].id, true));
+    const back2 = undoEdit(undoEdit(c));
+    expect(back2.boxes).toEqual(a.boxes);
+    const fwd2 = redoEdit(redoEdit(back2));
+    expect(fwd2.boxes).toEqual(c.boxes);
+    expect(fwd2.history.map((h) => h.boxes)).toEqual(c.history.map((h) => h.boxes));
+  });
+
+  it('a new change after undo clears redo', () => {
+    const a = commitBoxes(emptyEdit(), detected());
+    const b = commitBoxes(a, setRemoved(a.boxes, a.boxes[0].id, true));
+    const back = undoEdit(b);
+    expect(back.future).toHaveLength(1);
+    expect(commitBoxes(back, setRemoved(back.boxes, back.boxes[1].id, true)).future).toHaveLength(0);
+    expect(rotateEdit(back, 90).future).toHaveLength(0);
+    expect(rotateEdit({ ...back, boxes: [] }, 90).future).toHaveLength(0);
+    // a drag that begins saves a step, which also clears redo
+    const { s } = playDrag(back, back.boxes[0].id, [[150, 100]]);
+    expect(s.future).toHaveLength(0);
+  });
+
+  it('redo with nothing undone changes nothing', () => {
+    const a = commitBoxes(emptyEdit(), detected());
+    expect(redoEdit(a)).toBe(a);
+  });
+
+  it('rotate, find pins again, undo, undo, redo, redo ends where it started', () => {
+    const found = commitBoxes(emptyEdit(), detected());
+    const turned = rotateEdit(found, -90);
+    const refound = commitBoxes(turned, fromDetected([box(0.3, 0.3, 0.2, 0.2)]));
+    const back = undoEdit(undoEdit(refound));
+    expect(back.rotation).toBe(0);
+    expect(back.boxes).toEqual(found.boxes);
+    const fwd = redoEdit(redoEdit(back));
+    expect(fwd.rotation).toBe(270);
+    expect(fwd.boxes).toEqual(refound.boxes);
+  });
+
+  it('the 50-step limit still holds when redoing', () => {
+    let s = commitBoxes(emptyEdit(), detected());
+    for (let i = 0; i < 60; i++) s = commitBoxes(s, setRemoved(s.boxes, s.boxes[0].id, i % 2 === 0));
+    expect(s.history).toHaveLength(MAX_UNDO);
+    s = undoEdit(undoEdit(s));
+    expect(s.history).toHaveLength(MAX_UNDO - 2);
+    s = redoEdit(redoEdit(s));
+    expect(s.history).toHaveLength(MAX_UNDO);
+    expect(s.future).toHaveLength(0);
+  });
+});
+
+describe('P2: arrow keys nudge the selected box', () => {
+  it('one press moves the box and saves one undo step', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const id = start.boxes[0].id;
+    const s = nudgeEdit(start, id, NUDGE, 0);
+    expect(s.boxes[0].x).toBeCloseTo(start.boxes[0].x + NUDGE);
+    expect(s.boxes[0].y).toBeCloseTo(start.boxes[0].y);
+    expect(s.boxes[0].source).toBe('manual');
+    expect(s.history).toHaveLength(start.history.length + 1);
+    expect(s.boxes[1]).toEqual(start.boxes[1]);
+  });
+
+  it('holding an arrow key is one undo step; releasing it starts a new one', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const id = start.boxes[0].id;
+    let s = start;
+    for (let i = 0; i < 20; i++) s = nudgeEdit(s, id, 0, NUDGE);
+    expect(s.history).toHaveLength(start.history.length + 1);
+    expect(s.boxes[0].y).toBeCloseTo(start.boxes[0].y + 20 * NUDGE);
+    expect(undoEdit(s).boxes).toEqual(start.boxes);
+    s = nudgeEdit(endNudge(s), id, NUDGE_BIG, 0);
+    expect(s.history).toHaveLength(start.history.length + 2);
+  });
+
+  it('nudging another box, or any other change, starts a new step', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const [a, b] = start.boxes.map((x) => x.id);
+    let s = nudgeEdit(start, a, NUDGE, 0);
+    s = nudgeEdit(s, b, NUDGE, 0);
+    expect(s.history).toHaveLength(start.history.length + 2);
+    s = commitBoxes(s, setRemoved(s.boxes, a, true));
+    expect(s.nudging).toBeUndefined();
+    s = nudgeEdit(s, b, NUDGE, 0);
+    expect(s.history).toHaveLength(start.history.length + 4);
+  });
+
+  it('a nudge clears redo and stays inside the photo', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const back = undoEdit(commitBoxes(start, setRemoved(start.boxes, start.boxes[1].id, true)));
+    const id = back.boxes[0].id;
+    let s = nudgeEdit(back, id, -NUDGE_BIG, 0);
+    expect(s.future).toHaveLength(0);
+    for (let i = 0; i < 20; i++) s = nudgeEdit(s, id, -NUDGE_BIG, -NUDGE_BIG);
+    expect(s.boxes[0].x).toBe(0);
+    expect(s.boxes[0].y).toBe(0);
+  });
+});
+
+describe('P2: undo and redo keep the selection when they can', () => {
+  it('keeps a box that still exists, drops one that is gone', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const id = start.boxes[0].id;
+    expect(keepSelection(start.boxes, id)).toBe(id);
+    expect(keepSelection(start.boxes, null)).toBeNull();
+    // undoing the detection removes every box, so nothing stays selected
+    expect(keepSelection(undoEdit(start).boxes, id)).toBeNull();
+    // a removed box still exists (it can be restored), so it stays selected
+    const removed = commitBoxes(start, setRemoved(start.boxes, id, true));
+    expect(keepSelection(removed.boxes, id)).toBe(id);
   });
 });
