@@ -14,6 +14,7 @@ import { YourCopyPanel } from '@/components/pins/your-copy-panel';
 import { FingerprintStatus } from '@/components/pins/fingerprint-status';
 import { ReportPinDialog } from '@/components/pins/report-pin-dialog';
 import { MergePinDialog } from '@/components/pins/merge-pin-dialog';
+import { SizedPinPhoto } from '@/components/pins/sized-pin-photo';
 
 interface PinDetailProps {
   params: Promise<{
@@ -316,10 +317,10 @@ export default function PinDetailPage({ params }: PinDetailProps) {
         <Card className="border-border bg-card overflow-hidden">
           <div className="relative aspect-square w-full bg-gradient-to-br from-muted to-muted/50">
             {pin.photos && pin.photos.length > 0 ? (
-              <img
-                src={pin.photos[0].url}
+              <SizedPinPhoto
+                url={pin.photos[0].url}
                 alt={pin.photos[0].alt || pin.title}
-                className="h-full w-full object-cover"
+                className="h-full w-full"
               />
             ) : (
               <div className="flex h-full items-center justify-center">

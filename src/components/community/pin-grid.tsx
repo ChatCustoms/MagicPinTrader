@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { PinImage } from '@/components/community/pin-image';
+import { SizedPinPhoto } from '@/components/pins/sized-pin-photo';
 import { SetProgress } from '@/components/sets/set-progress';
 import { collectPins } from '@/lib/collect-pins';
 import type { CommunityPin } from '@/lib/community-sets';
@@ -154,7 +155,7 @@ export function PinGrid({ pins, mine }: { pins: CommunityPin[]; mine?: Kinds }) 
               if (e.key === 'ArrowRight') step(1);
             }}
           >
-            <PinImage url={pin.photoUrl} alt={pin.title} className="mx-auto aspect-square w-full max-w-md rounded-md object-contain" />
+            <SizedPinPhoto url={pin.photoUrl} alt={pin.title} className="mx-auto aspect-square w-full max-w-md rounded-md" />
             <DialogTitle className="pr-6">{pin.title}</DialogTitle>
             <DialogDescription>
               Pin {pins.indexOf(pin) + 1} of {pins.length}
