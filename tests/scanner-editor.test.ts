@@ -1,8 +1,8 @@
 // Bulk Pin Scanner box editor (Phase 5, P1): regression tests for the four
 // editor bugs. Pure logic only: the editor component calls these functions.
 import { describe, expect, it } from 'vitest';
-import { fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
-import { cancelDrag, dragTo, DRAG_THRESHOLD_PX, pressBox } from '@/lib/scanner/drag';
+import { addRect, fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
+import { addedSince, cancelDrag, drawTo, dragTo, DRAG_THRESHOLD_PX, pressBox, pressDraw } from '@/lib/scanner/drag';
 import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, MAX_UNDO, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
   saveStep, undoEdit, type EditState,
@@ -419,5 +419,89 @@ describe('P3: pinch zoom with the padding around the photo', () => {
     const px = pinchAnchor(scroll, mid, z, 0);
     expect(px).toBeCloseTo((scroll + mid) / z);
     expect(pinchScroll(px, nz, mid, 0)).toBeCloseTo(px * nz - mid);
+  });
+});
+
+// ---- Phase 5, P4: faster marking of missed pins ---------------------------
+
+describe('P4: drag to draw a box', () => {
+  // press at photo point (0.4, 0.4), which is screen (400, 200) here
+  const press = () => pressDraw(1, 400, 200, 0.4, 0.4);
+  it('a tap draws nothing (the click adds a typical-size box instead)', () => {
+    expect(drawTo(press(), 400, 200, W, H).rect).toBeNull();
+    expect(drawTo(press(), 403, 203, W, H).rect).toBeNull();
+    expect(drawTo(press(), 403, 203, W, H).state.began).toBe(false);
+  });
+  it('a drag draws from corner to corner, in any direction', () => {
+    const down = drawTo(press(), 600, 300, W, H);
+    expect(down.state.began).toBe(true);
+    expect(down.rect!.x).toBeCloseTo(0.4);
+    expect(down.rect!.y).toBeCloseTo(0.4);
+    expect(down.rect!.w).toBeCloseTo(0.2);
+    expect(down.rect!.h).toBeCloseTo(0.2);
+    const up = drawTo(press(), 300, 150, W, H).rect!; // up and to the left
+    expect(up.x).toBeCloseTo(0.3);
+    expect(up.y).toBeCloseTo(0.3);
+    expect(up.w).toBeCloseTo(0.1);
+    expect(up.h).toBeCloseTo(0.1);
+  });
+  it('once begun, moving back near the start keeps drawing (no snap back to a tap)', () => {
+    const d = drawTo(press(), 600, 300, W, H).state;
+    const back = drawTo(d, 401, 201, W, H);
+    expect(back.rect).not.toBeNull();
+  });
+  it('stays inside the photo when dragged past its edge', () => {
+    const r = drawTo(press(), 2000, 2000, W, H).rect!;
+    expect(r.x + r.w).toBeCloseTo(1);
+    expect(r.y + r.h).toBeCloseTo(1);
+    const l = drawTo(press(), -500, -500, W, H).rect!;
+    expect(l.x).toBe(0);
+    expect(l.y).toBe(0);
+  });
+  it('the drawn box is added as one manual box, at least the minimum size', () => {
+    const start = commitBoxes(emptyEdit(), detected());
+    const r = drawTo(press(), 600, 300, W, H).rect!;
+    const added = addRect(start.boxes, r.x, r.y, r.w, r.h);
+    const s = commitBoxes(start, added.list);
+    const b = s.boxes.find((x) => x.id === added.id)!;
+    expect(b.x).toBeCloseTo(r.x);
+    expect(b.y).toBeCloseTo(r.y);
+    expect(b.w).toBeCloseTo(r.w);
+    expect(b.source).toBe('manual');
+    expect(s.history).toHaveLength(start.history.length + 1);
+    // a thin line still makes a usable box
+    const thin = addRect([], 0.5, 0.5, 0.2, 0.001);
+    expect(thin.list[0].h).toBeCloseTo(MIN_SIZE);
+  });
+  it('can be drawn on top of an existing box', () => {
+    const big = fromDetected([box(0.1, 0.1, 0.8, 0.8)]);
+    const added = addRect(big, 0.4, 0.4, 0.1, 0.1);
+    expect(added.list).toHaveLength(2);
+    expect(added.list[0]).toEqual(big[0]); // the big box is untouched
+  });
+});
+
+describe('P4: add mode counts what was added', () => {
+  it('counts new live boxes since add mode began, and follows undo/redo', () => {
+    let s = commitBoxes(emptyEdit(), detected());
+    const before = new Set(s.boxes.map((b) => b.id));
+    expect(addedSince(s.boxes, before)).toBe(0);
+    s = commitBoxes(s, addRect(s.boxes, 0.6, 0.1, 0.1, 0.1).list);
+    s = commitBoxes(s, addRect(s.boxes, 0.6, 0.3, 0.1, 0.1).list);
+    expect(addedSince(s.boxes, before)).toBe(2);
+    s = undoEdit(s);
+    expect(addedSince(s.boxes, before)).toBe(1);
+    s = redoEdit(s);
+    expect(addedSince(s.boxes, before)).toBe(2);
+    // removing an added box takes it off the count; removing an old one doesn't change it
+    const newest = s.boxes[s.boxes.length - 1].id;
+    expect(addedSince(setRemoved(s.boxes, newest, true), before)).toBe(1);
+    expect(addedSince(setRemoved(s.boxes, s.boxes[0].id, true), before)).toBe(2);
+  });
+  it('rotating keeps the count (boxes keep their ids)', () => {
+    let s = commitBoxes(emptyEdit(), detected());
+    const before = new Set(s.boxes.map((b) => b.id));
+    s = commitBoxes(s, addRect(s.boxes, 0.6, 0.1, 0.1, 0.1).list);
+    expect(addedSince(rotateEdit(s, 90).boxes, before)).toBe(1);
   });
 });

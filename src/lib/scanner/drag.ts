@@ -47,3 +47,47 @@ export function cancelDrag(d: DragState | null): { restore: EditBox[] | null; dr
   if (!d || !d.began) return { restore: null, dropStep: false };
   return { restore: d.startBoxes, dropStep: true };
 }
+
+// ---- Drawing a new box (add mode, Phase 5 P4) -------------------------------
+// A drag on the photo draws a box from corner to corner. Like moving, it
+// only starts past DRAG_THRESHOLD_PX, so a tap still drops a typical-size
+// box where it lands. The box being drawn is only a preview until release.
+
+export interface DrawState {
+  pointerId: number;
+  startX: number; // screen pixels where the press started
+  startY: number;
+  fx: number; // the same point as a fraction of the photo
+  fy: number;
+  began: boolean;
+}
+
+export interface FracRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function pressDraw(pointerId: number, x: number, y: number, fx: number, fy: number): DrawState {
+  return { pointerId, startX: x, startY: y, fx, fy, began: false };
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+// width/height: the photo's size on screen. rect: the box drawn so far
+// (inside the photo), or null while it is still a tap.
+export function drawTo(d: DrawState, x: number, y: number, width: number, height: number): { state: DrawState; rect: FracRect | null } {
+  const dxPx = x - d.startX, dyPx = y - d.startY;
+  if (!d.began && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD_PX) return { state: d, rect: null };
+  const ex = clamp01(d.fx + dxPx / width), ey = clamp01(d.fy + dyPx / height);
+  const sx = clamp01(d.fx), sy = clamp01(d.fy);
+  const rect = { x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy) };
+  return { state: { ...d, began: true }, rect };
+}
+
+// How many boxes were added since add mode began (`before`: the box ids
+// then). Counted from the boxes themselves, so undo and redo keep it right.
+export function addedSince(boxes: EditBox[], before: ReadonlySet<string>): number {
+  return boxes.filter((b) => !b.removed && !before.has(b.id)).length;
+}

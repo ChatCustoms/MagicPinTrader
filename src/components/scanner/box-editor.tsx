@@ -17,11 +17,18 @@
 // selected box that fills much of the view doesn't take one-finger touches
 // (so the photo can still be panned); it is moved by its move grip instead.
 // On touch screens an action bar (`actions`) sits next to the selected box.
+//
+// Add mode (P4): a tap drops a typical-size box (onAddAt); a one-finger or
+// mouse drag draws one corner to corner (onDrawBox); two fingers still zoom
+// and pan. Existing boxes let taps and drags through, so a pin can be added
+// on top of a junk or merged box.
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Move } from 'lucide-react';
 import { stackOrder, type Corner, type EditBox, type Edge, type Handle } from '@/lib/scanner/boxes';
-import { cancelDrag, dragTo, pressBox, type DragState } from '@/lib/scanner/drag';
+import {
+  cancelDrag, drawTo, dragTo, pressBox, pressDraw, type DragState, type DrawState, type FracRect,
+} from '@/lib/scanner/drag';
 import {
   actionBarPosition, barGap, handleLayout, isLargeOnScreen, PHOTO_PAD_PX, TOUCH_PX, type HandleLayout,
 } from '@/lib/scanner/touch-layout';
@@ -39,6 +46,7 @@ interface Props {
   onSelect: (id: string | null) => void;
   onTapBox: (id: string) => void; // used in merge mode
   onAddAt: (x: number, y: number) => void; // add mode: tap position (0..1)
+  onDrawBox: (rect: FracRect) => void; // add mode: a box drawn by dragging
   begin: () => void;
   cancelStep: () => void; // drops the undo step saved by begin
   onChange: (boxes: EditBox[]) => void;
@@ -95,13 +103,19 @@ export function BoxEditor(props: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const drag = useRef<DragState | null>(null);
+  // Add mode: the box being drawn, and its preview on screen
+  const draw = useRef<DrawState | null>(null);
+  const [drawn, setDrawn] = useState<FracRect | null>(null);
   // A second finger turns a drag into a pinch: stop dragging the box, and
-  // if it had already moved, put it back and forget its undo step
+  // if it had already moved, put it back and forget its undo step. A box
+  // being drawn is dropped.
   usePinchZoom(scroller, props.zoom, props.onZoom, () => {
     const cancel = cancelDrag(drag.current);
     drag.current = null;
     if (cancel.restore) props.onChange(cancel.restore);
     if (cancel.dropStep) props.cancelStep();
+    draw.current = null;
+    setDrawn(null);
   }, PHOTO_PAD_PX);
   // Sizes on screen: the photo, the visible area, and the action bar
   const [photoEl, setPhotoEl] = useState<HTMLDivElement | null>(null);
@@ -141,7 +155,24 @@ export function BoxEditor(props: Props) {
     swallowClick();
   };
 
+  // Add mode: a press on the photo may become a drawn box
+  const onSurfaceDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (props.mode !== 'add' || !e.isPrimary || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    draw.current = pressDraw(e.pointerId, e.clientX, e.clientY,
+      (e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
+  };
+
   const onPointerMove = (e: React.PointerEvent) => {
+    const dr = draw.current;
+    if (dr && dr.pointerId === e.pointerId) {
+      const rect = surface.current!.getBoundingClientRect();
+      const step = drawTo(dr, e.clientX, e.clientY, rect.width, rect.height);
+      draw.current = step.state;
+      if (step.rect) setDrawn(step.rect);
+      return;
+    }
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
     const rect = surface.current!.getBoundingClientRect();
@@ -152,6 +183,19 @@ export function BoxEditor(props: Props) {
   };
 
   const endDrag = (e: React.PointerEvent) => {
+    const dr = draw.current;
+    if (dr && dr.pointerId === e.pointerId) {
+      draw.current = null;
+      setDrawn(null);
+      // A drawn box is added on release (not on cancel); a tap is left to
+      // the click that follows, which drops a typical-size box
+      if (e.type !== 'pointerup') return;
+      const rect = surface.current!.getBoundingClientRect();
+      const end = drawTo(dr, e.clientX, e.clientY, rect.width, rect.height);
+      justDragged.current = end.state.began;
+      if (end.rect) props.onDrawBox(end.rect);
+      return;
+    }
     if (drag.current?.pointerId !== e.pointerId) return;
     justDragged.current = drag.current.began;
     drag.current = null;
@@ -196,7 +240,10 @@ export function BoxEditor(props: Props) {
       <div
         ref={surfaceRef}
         className={`relative isolate ${props.mode === 'add' ? 'cursor-crosshair' : ''}`}
+        // In add mode one finger draws; two fingers still zoom and pan
+        style={{ touchAction: props.mode === 'add' ? 'none' : undefined }}
         onClick={onSurfaceClick}
+        onPointerDown={onSurfaceDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
@@ -260,6 +307,8 @@ export function BoxEditor(props: Props) {
                 width: `${b.w * 100}%`,
                 height: `${b.h * 100}%`,
                 touchAction: takesTouch ? 'none' : 'manipulation',
+                // Add mode: taps and drags go through to the photo
+                pointerEvents: props.mode === 'add' ? 'none' : undefined,
               }}
             >
               <span className={`pointer-events-none absolute -left-0.5 -top-0.5 rounded-br px-1 text-[10px] font-bold leading-4 ${badge}`}>
@@ -297,6 +346,19 @@ export function BoxEditor(props: Props) {
             </div>
           );
         })}
+
+        {/* The box being drawn in add mode */}
+        {drawn && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute rounded-sm border-2 border-dashed border-sky-400 bg-sky-400/15"
+            style={{
+              zIndex: props.boxes.length + 2,
+              left: `${drawn.x * 100}%`, top: `${drawn.y * 100}%`,
+              width: `${drawn.w * 100}%`, height: `${drawn.h * 100}%`,
+            }}
+          />
+        )}
 
         {/* Actions for the selected box, next to it (touch screens only) */}
         {props.actions && barAt && (

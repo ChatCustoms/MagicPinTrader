@@ -61,6 +61,11 @@ export function resizeBox(list: EditBox[], id: string, handle: Handle, dx: numbe
   });
 }
 
+// A new box drawn by the user from corner to corner (at least MIN_SIZE)
+export function addRect(list: EditBox[], x: number, y: number, w: number, h: number): { list: EditBox[]; id: string } {
+  return addBox(list, x + w / 2, y + h / 2, w, h);
+}
+
 // A new box of the given size, centred where the user tapped
 export function addBox(list: EditBox[], cx: number, cy: number, w: number, h: number): { list: EditBox[]; id: string } {
   const id = newId();

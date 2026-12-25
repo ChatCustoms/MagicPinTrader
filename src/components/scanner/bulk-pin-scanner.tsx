@@ -26,9 +26,10 @@ import {
   type Sensitivity,
 } from '@/lib/scanner/types';
 import {
-  addBox, confirmBox, fromDetected, mergeBoxes, setRemoved, splitBox, summarize, typicalSize,
+  addBox, addRect, confirmBox, fromDetected, mergeBoxes, setRemoved, splitBox, summarize, typicalSize,
   type EditBox,
 } from '@/lib/scanner/boxes';
+import { addedSince, type FracRect } from '@/lib/scanner/drag';
 import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
   saveStep, undoEdit, type EditState,
@@ -95,6 +96,8 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   const setBoxes = useCallback((next: EditBox[]) => setEdit((s) => ({ ...s, boxes: next })), []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<EditMode>('select');
+  // Add mode: the boxes there were when it began, to count what was added
+  const [addStart, setAddStart] = useState<ReadonlySet<string>>(() => new Set());
 
   // The cut pin images (full resolution), one per box
   const [crops, setCrops] = useState<Crop[]>([]);
@@ -146,13 +149,14 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   const commit = useCallback((next: EditBox[]) => setEdit((s) => commitBoxes(s, next)), []);
 
   // Back or forward one step: boxes and rotation together. The selected box
-  // stays selected if it still exists; an unfinished Join or Add is cancelled.
+  // stays selected if it still exists; an unfinished Join is cancelled, but
+  // add mode stays on (undoing a wrong box shouldn't end adding).
   const undo = useCallback(() => {
     if (edit.history.length === 0) return;
     const next = undoEdit(edit);
     setEdit(next);
     setSelectedId((id) => keepSelection(next.boxes, id));
-    setMode('select');
+    setMode((m) => (m === 'merge' ? 'select' : m)); // stay in add mode
   }, [edit]);
 
   const redo = useCallback(() => {
@@ -160,7 +164,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
     const next = redoEdit(edit);
     setEdit(next);
     setSelectedId((id) => keepSelection(next.boxes, id));
-    setMode('select');
+    setMode((m) => (m === 'merge' ? 'select' : m)); // stay in add mode
   }, [edit]);
 
   const selected = boxes.find((b) => b.id === selectedId) ?? null;
@@ -309,6 +313,13 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   // No pins found, or detection isn't working: mark them all by hand
   const markByHand = () => {
     setStage('results');
+    startAdding();
+  };
+
+  // Add mode stays on, for tap after tap, until Done
+  const startAdding = () => {
+    setAddStart(new Set(boxes.map((b) => b.id)));
+    setSelectedId(null);
     setMode('add');
   };
 
@@ -326,12 +337,19 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
 
   // ---- Editor callbacks ----------------------------------------------------
 
+  // Add mode: a tap drops a typical-size box; a drag draws one. Either way
+  // the new box is selected (shown), and adding carries on.
   const onAddAt = (x: number, y: number) => {
     const size = typicalSize(boxes);
     const added = addBox(boxes, x, y, size.w, size.h);
     commit(added.list);
     setSelectedId(added.id);
-    setMode('select'); // one box per tap of "Add a pin"; adjust it next
+  };
+
+  const onDrawBox = (r: FracRect) => {
+    const added = addRect(boxes, r.x, r.y, r.w, r.h);
+    commit(added.list);
+    setSelectedId(added.id);
   };
 
   const onTapBox = (id: string) => {
@@ -528,8 +546,15 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             <div className="flex min-h-9 flex-wrap items-center gap-2 text-sm">
               {mode === 'add' ? (
                 <>
-                  <span className="font-medium text-primary">Tap the photo where a pin was missed.</span>
-                  <Button size="sm" variant="ghost" onClick={() => setMode('select')} className={TOUCH}>Cancel</Button>
+                  <span className="font-medium text-primary">
+                    Tap where a pin was missed, or drag to draw its box.
+                  </span>
+                  <span className="tabular-nums text-muted-foreground" aria-live="polite">
+                    {addedSince(boxes, addStart)} added
+                  </span>
+                  <Button size="sm" onClick={() => setMode('select')} className={TOUCH}>
+                    <Check className="mr-1 h-4 w-4" /> Done
+                  </Button>
                 </>
               ) : mode === 'merge' ? (
                 <>
@@ -544,7 +569,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
                 ))
               ) : (
                 <>
-                  <Button size="sm" onClick={() => setMode('add')}
+                  <Button size="sm" onClick={startAdding}
                     className={`bg-secondary text-secondary-foreground hover:bg-accent ${TOUCH}`}>
                     <Plus className="mr-1 h-4 w-4" /> Add a pin
                   </Button>
@@ -565,6 +590,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             onSelect={editing ? setSelectedId : () => {}}
             onTapBox={onTapBox}
             onAddAt={onAddAt}
+            onDrawBox={onDrawBox}
             actions={editing && mode === 'select' && boxActions.length > 0 ? boxActions.map((a) => (
               <Button key={a.key} size="icon" variant={a.quiet ? 'ghost' : 'outline'} onClick={a.run}
                 aria-label={a.label} title={a.label} className="size-11">
