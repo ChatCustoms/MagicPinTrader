@@ -1,6 +1,6 @@
 # Magic Pin Trader: Project Summary
 
-Last updated: December 2026. Setup and architecture are in the [README](README.md).
+Last updated: 25 December 2026. Setup, architecture and the feature list are in the [README](README.md).
 
 ## Goal
 
@@ -8,62 +8,60 @@ At a Disney park, on an iPhone or Samsung phone, photograph a pin and find out w
 
 ## Constraints
 
-- **Zero cost:** free tiers only. Avoid anything that could bill, has terms that don't fit (Vercel Hobby is for non-commercial use), or pauses when idle (a free Supabase project pauses after a period of inactivity).
-- **Private by default:** a user's collection details are visible only to that user.
-- **No scraping** of sites against their terms.
+- **Zero cost:** free tiers only. Avoid anything that could bill, has terms that don't fit (Vercel Hobby is for non-commercial use), or pauses when idle (a free Supabase project pauses after 7 days without database activity; the daily cron prevents this).
+- **Private by default:** a user's collection details are visible only to that user. Wishlists are shared with trade partners only if the user opts in.
+- **No scraping** of sites against their terms. Catalog photos come only from users' own photos, written permission or open licences; otherwise a pin is added by name only.
+- **On-device processing:** board photos and pin matching stay on the phone; only the single-pin images a user chooses to add are uploaded.
 - **Estimated pin value** is out of scope for now.
 
 ## Current state
 
-Working and deployed:
+Working and deployed (Vercel and Render, both from `main`):
 
-- Accounts: register, sign in, password reset by email, roles (user, moderator, admin).
-- Pins: create, edit, delete, up to 5 photos each, sets, characters, franchises, tags.
-- Moderation: new pins start as pending; moderators approve or reject them.
-- Trade board: list pins for trade (other users are shown by name, never email).
+- **Accounts:** registration with email confirmation, sign in, password reset by email, roles (user, moderator, admin).
+- **Data model split:** `Pin` is the shared catalog entry; `CollectionItem` is one user's copy or wishlist entry. This fixed the earlier privacy problems that came from mixing the two.
+- **Catalog and collection:** up to 5 photos per pin, catalog filters, bulk add to collection or wishlist.
+- **Photo matching** (`/identify`) and **Add many** (`/import`, up to 20 photos at a time), both matching on the device.
+- **Bulk Pin Scanner** in Add many: detects pins on a board photo on the device; the box editor (P1–P4) is live.
+- **Pin Sets:** personal sets with progress, submission and moderation, public set pages at `/community`, suggested corrections with history. Several hundred catalog pins were imported from collector tracker sheets, with permission.
+- **Trading:** listings, matches, offers with messages, automatic collection updates on completed trades, email alerts and an opt-in daily digest.
+- **Moderation:** pending pins and sets, bulk approve/reject, reports, duplicate merging; admin role management and cleanup of unused Cloudinary files.
+- **Photo quality:** tracker photos are stored at their true size, and small photos are shown at most 1.5× their real size instead of being stretched.
+
+Built and tested, on the `bulkPinScanner` branch, not yet merged to `main`:
+
+- Scanner editor P5: Select several (tap or drag a rectangle to pick boxes, then remove or restore them as one undo step) and Hide removed.
 
 Security work completed in late 2026:
 
-- Other users' acquisition details (price paid, where, notes) are hidden; unapproved pins are hidden from non-owners.
-- Reset tokens stored hashed; a password reset signs out older sessions.
-- Rate limits on authentication, uploads and CSV import.
+- Other users' acquisition details are hidden; unapproved pins are hidden from non-owners.
+- Reset and confirmation tokens stored hashed; a password reset signs out older sessions.
+- Rate limits on authentication, uploads, matching, sets, reports and trading.
 - Row level security on all tables (they were readable and writable through Supabase's Data API).
-- Photos moved from base64 in the database to Cloudinary, with server-signed, per-user upload folders.
-- CSV import can no longer overwrite other users' pins; capped at 500 rows.
+- Photos moved from base64 in the database to Cloudinary, with server-signed, per-user upload folders; unused files are deleted.
 - No emails, tokens or query arguments in logs or error responses.
 - Sign-in required on app pages, security headers and a Content-Security-Policy, open redirect fixed.
 - Secrets rotated (database password, Cloudinary, Resend, `AUTH_SECRET`).
-- Dependencies updated: next-auth 5.0.0-beta.32 (pinned), resend 6.42, Prisma 6.19.3; unused `next-cloudinary` removed. `npm audit` went from 15 findings (2 critical) to 5 high.
+- zod upgraded to 4.
 
-Still open:
+## Still open
 
-- Add email verification at sign-up (the sending domain is now verified in Resend). Until then, registering with an existing email returns a 409, which reveals that the account exists (rate limited).
-- Remaining `npm audit` findings (5 high), deferred on purpose:
-  - **zod 3 to 4** (memory exhaustion on huge arrays; Vercel's 4.5 MB request limit bounds it to one failed request). Planned as its own small change.
-  - **Prisma 6 to 7** (the vulnerable code is in the Prisma CLI's config loader, which only runs on a developer machine and in the Vercel build, never on user input). Planned alongside the data model change.
-- Theme colors (`magic-*`) don't render; fixing them changes the app's look, so it needs a visual review.
-- Delete Cloudinary files when photos are deleted.
-
-## Next: data model split
-
-Today a single `Pin` table holds both the shared catalog entry and one user's copy of it. That mix caused the privacy issues above. The plan:
-
-- **Pin** (shared catalog): name, photos, image fingerprint, moderation status, creator.
-- **CollectionItem** (per user): condition, notes, acquisition details, trade status, the user's own photo.
-
-The change needs a migration that moves existing rows into the new shape. It will be designed and reviewed before anything is applied.
+- **`npm audit`** reports 7 findings (6 high, 1 moderate). The Prisma ones are in the Prisma CLI, which runs only on a developer machine and in the builds, never on user input; the Prisma 7 upgrade is deferred. The rest haven't been reviewed yet.
+- **`papaparse`** is still a dependency but nothing in `src/` uses it since CSV import was turned off; it can be removed or used by the rebuilt import.
+- **CSV import** is turned off; Add many replaces it for now.
+- **Pin labels:** there is no UI to assign franchises, characters or tags to pins. Proposed: fields on the edit page and bulk labelling for moderators.
+- **No separate development database:** a local `.env` points at production.
 
 ## Photo matching
 
 - Runs in the browser with transformers.js (`Xenova/clip-vit-base-patch32`, q8). Fingerprints are stored in Postgres with pgvector and searched by cosine similarity.
-- The app always shows the top 3 to 5 matches and asks the user to confirm. It never creates a pin automatically.
-- **Feasibility test (passed):** about 1.2 s per photo on iPhone and 0.9 s on Samsung, with no crashes. A pin in the reference set scored 0.858 (iPhone) and 0.779 (Samsung). The best score for a pin not in the set was 0.683 and 0.623.
+- The app always shows several matches and asks the user to confirm. It never creates or picks a pin automatically.
+- **Feasibility test (passed):** about 1.2 s per photo on iPhone and 0.9 s on Samsung, with no crashes.
 - **Raw scores are not comparable across devices,** so matching relies on ranking plus user confirmation, not a fixed threshold.
-- **Untested:** only 4 reference pins were used. Lookalike pins (editions, glitter, colorways) and a large catalog are the expected weak spots.
+- **Lookalikes:** a test on real photos showed no model tried (CLIP, DINOv2 variants) separates the same pin from lookalike pins in a series by score alone. Matching narrows the choices; the user confirms by eye.
 
 ## Later
 
 - Phone-first PWA with an offline cache of the user's own collection. The server stays the source of truth, because iOS can clear stored data.
-- Report button, upload limits and other moderation tools.
-- Wishlist, duplicates and trade list, set completion tracker, CSV export.
-- Rebuild CSV import as "add to my collection" on the new data model.
+- CSV export, and CSV import rebuilt as "add these pins to my collection".
+- Pin labelling (franchises, characters, tags), see above.
