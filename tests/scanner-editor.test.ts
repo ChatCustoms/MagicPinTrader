@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addRect, fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, setRemovedMany, stackOrder, summarize, type EditBox,
 } from '@/lib/scanner/boxes';
-import { livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
+import { addPicks, boxesInRect, livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
 import { addedSince, cancelDrag, drawTo, dragTo, DRAG_THRESHOLD_PX, pressBox, pressDraw } from '@/lib/scanner/drag';
 import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, MAX_UNDO, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
@@ -554,5 +554,36 @@ describe('P5: select several', () => {
     const picks = new Set([base[0].id, base[1].id, 'gone']);
     expect([...livePicks(list, picks, false)].sort()).toEqual([base[0].id, base[1].id].sort());
     expect([...livePicks(list, picks, true)]).toEqual([base[0].id]);
+  });
+});
+
+describe('P5: drag a rectangle to pick boxes', () => {
+  // Centres at x = 0.05, 0.25, 0.45, 0.65 (y = 0.05)
+  const four = () => fromDetected([box(0, 0, 0.1, 0.1), box(0.2, 0, 0.1, 0.1), box(0.4, 0, 0.1, 0.1), box(0.6, 0, 0.1, 0.1)]);
+
+  it('picks the boxes whose centre is inside, not ones it only grazes', () => {
+    const list = four();
+    // Covers the 2nd and 3rd centres, and overlaps the 1st and 4th boxes without their centres
+    const ids = boxesInRect(list, { x: 0.08, y: 0, w: 0.55, h: 0.2 }, false);
+    expect(ids).toEqual([list[1].id, list[2].id]);
+  });
+
+  it('leaves out hidden removed boxes, but picks shown ones', () => {
+    const base = four();
+    const list = setRemoved(base, base[1].id, true);
+    const rect = { x: 0, y: 0, w: 1, h: 1 };
+    expect(boxesInRect(list, rect, true)).toEqual([base[0].id, base[2].id, base[3].id]);
+    expect(boxesInRect(list, rect, false)).toHaveLength(4);
+  });
+
+  it('adds to what was already picked', () => {
+    const picks = addPicks(new Set(['a', 'b']), ['b', 'c']);
+    expect([...picks].sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a press that has not moved far enough is still a tap, not a rectangle', () => {
+    const d = pressDraw(1, 100, 100, 0.1, 0.2);
+    expect(drawTo(d, 103, 102, W, H).rect).toBeNull();
+    expect(drawTo(d, 100 + DRAG_THRESHOLD_PX + 1, 100, W, H).rect).not.toBeNull();
   });
 });

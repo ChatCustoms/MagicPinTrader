@@ -34,7 +34,7 @@ import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
   saveStep, undoEdit, type EditState,
 } from '@/lib/scanner/history';
-import { livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
+import { addPicks, boxesInRect, livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
 import { BoxEditor, type EditMode } from './box-editor';
 import { CropGallery, type Crop } from './crop-gallery';
 import { cropBox, DEFAULT_CROP_PADDING } from '@/lib/scanner/crop';
@@ -592,7 +592,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
                 </>
               ) : mode === 'several' ? (
                 <>
-                  <span className="font-medium text-primary">Tap boxes to pick them.</span>
+                  <span className="font-medium text-primary">Tap boxes, or drag across them, to pick them.</span>
                   <span className="tabular-nums text-muted-foreground" aria-live="polite">
                     {picked.size} picked
                   </span>
@@ -654,6 +654,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             onSelect={editing ? setSelectedId : () => {}}
             onTapBox={onTapBox}
             picked={picked}
+            onPickRect={(r) => setPicks((p) => addPicks(p, boxesInRect(boxes, r, hideRemoved)))}
             hideRemoved={hideRemoved}
             onAddAt={onAddAt}
             onDrawBox={onDrawBox}

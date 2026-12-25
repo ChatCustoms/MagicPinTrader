@@ -24,11 +24,14 @@
 // on top of a junk or merged box.
 //
 // Crowded sheets (P5): in 'several' mode a tap picks or unpicks a box
-// (onTapBox, shown by `picked`), for removing or restoring many at once.
+// (onTapBox, shown by `picked`), for removing or restoring many at once;
+// a one-finger or mouse drag draws a rectangle that picks every box whose
+// centre is inside it (onPickRect). Two fingers still zoom and pan.
 // With hideRemoved, removed boxes aren't drawn at all.
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Move } from 'lucide-react';
+import { boxesInRect } from '@/lib/scanner/picks';
 import { stackOrder, type Corner, type EditBox, type Edge, type Handle } from '@/lib/scanner/boxes';
 import {
   cancelDrag, drawTo, dragTo, pressBox, pressDraw, type DragState, type DrawState, type FracRect,
@@ -50,6 +53,7 @@ interface Props {
   onSelect: (id: string | null) => void;
   onTapBox: (id: string) => void; // merge mode: the box to join; several mode: pick or unpick
   picked?: ReadonlySet<string>; // several mode: the picked boxes
+  onPickRect?: (rect: FracRect) => void; // several mode: a rectangle dragged across boxes
   hideRemoved?: boolean; // don't draw removed boxes
   onAddAt: (x: number, y: number) => void; // add mode: tap position (0..1)
   onDrawBox: (rect: FracRect) => void; // add mode: a box drawn by dragging
@@ -161,10 +165,14 @@ export function BoxEditor(props: Props) {
     swallowClick();
   };
 
-  // Add mode: a press on the photo may become a drawn box
+  // Add mode: a press on the photo may become a drawn box. Several mode: a
+  // press (on the photo or a box) may become a picking rectangle; the
+  // pointer is only captured once it moves, so a tap still reaches the box.
   const onSurfaceDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (props.mode !== 'add' || !e.isPrimary || e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const picking = props.mode === 'several';
+    if ((props.mode !== 'add' && !picking) || !e.isPrimary || e.button !== 0) return;
+    if (!picking) e.currentTarget.setPointerCapture(e.pointerId);
+    else if (e.pointerType === 'mouse') e.preventDefault(); // a mouse drag mustn't select text
     const rect = e.currentTarget.getBoundingClientRect();
     draw.current = pressDraw(e.pointerId, e.clientX, e.clientY,
       (e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
@@ -175,6 +183,7 @@ export function BoxEditor(props: Props) {
     if (dr && dr.pointerId === e.pointerId) {
       const rect = surface.current!.getBoundingClientRect();
       const step = drawTo(dr, e.clientX, e.clientY, rect.width, rect.height);
+      if (step.state.began && !dr.began && props.mode === 'several') surface.current!.setPointerCapture(e.pointerId);
       draw.current = step.state;
       if (step.rect) setDrawn(step.rect);
       return;
@@ -199,7 +208,10 @@ export function BoxEditor(props: Props) {
       const rect = surface.current!.getBoundingClientRect();
       const end = drawTo(dr, e.clientX, e.clientY, rect.width, rect.height);
       justDragged.current = end.state.began;
-      if (end.rect) props.onDrawBox(end.rect);
+      if (end.rect) {
+        if (props.mode === 'several') props.onPickRect?.(end.rect);
+        else props.onDrawBox(end.rect);
+      }
       return;
     }
     if (drag.current?.pointerId !== e.pointerId) return;
@@ -219,6 +231,8 @@ export function BoxEditor(props: Props) {
   };
 
   let number = 0;
+  // Several mode: boxes inside the rectangle being dragged show as picked
+  const inRect = props.mode === 'several' && drawn ? new Set(boxesInRect(props.boxes, drawn, !!props.hideRemoved)) : null;
   const stack = stackOrder(props.boxes);
   const selectedBox = props.boxes.find((b) => b.id === props.selectedId) ?? null;
   // The selected box on screen
@@ -248,7 +262,7 @@ export function BoxEditor(props: Props) {
         ref={surfaceRef}
         className={`relative isolate ${props.mode === 'add' ? 'cursor-crosshair' : ''}`}
         // In add mode one finger draws; two fingers still zoom and pan
-        style={{ touchAction: props.mode === 'add' ? 'none' : undefined }}
+        style={{ touchAction: props.mode === 'add' || props.mode === 'several' ? 'none' : undefined }}
         onClick={onSurfaceClick}
         onPointerDown={onSurfaceDown}
         onPointerMove={onPointerMove}
@@ -262,7 +276,7 @@ export function BoxEditor(props: Props) {
           if (!b.removed) ++number; // numbers stay the same when removed boxes are hidden
           if (b.removed && props.hideRemoved) return null;
           const picking = props.mode === 'several';
-          const selected = picking ? !!props.picked?.has(b.id) : b.id === props.selectedId;
+          const selected = picking ? !!props.picked?.has(b.id) || !!inRect?.has(b.id) : b.id === props.selectedId;
           const label = b.removed ? '✕' : String(number);
           const style = b.removed
             ? 'border-dashed border-white/80 bg-black/30 opacity-70'
@@ -363,11 +377,13 @@ export function BoxEditor(props: Props) {
           );
         })}
 
-        {/* The box being drawn in add mode */}
+        {/* The box being drawn in add mode, or the picking rectangle */}
         {drawn && (
           <div
             aria-hidden
-            className="pointer-events-none absolute rounded-sm border-2 border-dashed border-sky-400 bg-sky-400/15"
+            className={`pointer-events-none absolute rounded-sm border-2 border-dashed ${
+              props.mode === 'several' ? 'border-primary bg-primary/10' : 'border-sky-400 bg-sky-400/15'
+            }`}
             style={{
               zIndex: props.boxes.length + 2,
               left: `${drawn.x * 100}%`, top: `${drawn.y * 100}%`,

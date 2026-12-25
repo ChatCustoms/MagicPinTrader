@@ -31,3 +31,23 @@ export function pickCounts(boxes: EditBox[], picks: ReadonlySet<string>) {
 export function picksOfKind(boxes: EditBox[], picks: ReadonlySet<string>, removed: boolean): Set<string> {
   return new Set(boxes.filter((b) => picks.has(b.id) && b.removed === removed).map((b) => b.id));
 }
+
+// Dragging a rectangle in Select several picks every box whose centre is
+// inside it (a box only grazed by the rectangle isn't picked). Hidden
+// removed boxes are left out.
+export function boxesInRect(
+  boxes: EditBox[], rect: { x: number; y: number; w: number; h: number }, hideRemoved: boolean,
+): string[] {
+  return boxes
+    .filter((b) => !(hideRemoved && b.removed))
+    .filter((b) => {
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      return cx >= rect.x && cx <= rect.x + rect.w && cy >= rect.y && cy <= rect.y + rect.h;
+    })
+    .map((b) => b.id);
+}
+
+// Adds boxes to the picks (a rectangle adds to what was already picked)
+export function addPicks(picks: ReadonlySet<string>, ids: string[]): Set<string> {
+  return new Set([...picks, ...ids]);
+}
