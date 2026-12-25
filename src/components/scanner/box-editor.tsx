@@ -22,9 +22,13 @@
 // mouse drag draws one corner to corner (onDrawBox); two fingers still zoom
 // and pan. Existing boxes let taps and drags through, so a pin can be added
 // on top of a junk or merged box.
+//
+// Crowded sheets (P5): in 'several' mode a tap picks or unpicks a box
+// (onTapBox, shown by `picked`), for removing or restoring many at once.
+// With hideRemoved, removed boxes aren't drawn at all.
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Move } from 'lucide-react';
+import { Check, Move } from 'lucide-react';
 import { stackOrder, type Corner, type EditBox, type Edge, type Handle } from '@/lib/scanner/boxes';
 import {
   cancelDrag, drawTo, dragTo, pressBox, pressDraw, type DragState, type DrawState, type FracRect,
@@ -34,7 +38,7 @@ import {
 } from '@/lib/scanner/touch-layout';
 import { usePinchZoom } from './use-pinch-zoom';
 
-export type EditMode = 'select' | 'add' | 'merge';
+export type EditMode = 'select' | 'add' | 'merge' | 'several';
 
 interface Props {
   image: string;
@@ -44,7 +48,9 @@ interface Props {
   selectedId: string | null;
   mode: EditMode;
   onSelect: (id: string | null) => void;
-  onTapBox: (id: string) => void; // used in merge mode
+  onTapBox: (id: string) => void; // merge mode: the box to join; several mode: pick or unpick
+  picked?: ReadonlySet<string>; // several mode: the picked boxes
+  hideRemoved?: boolean; // don't draw removed boxes
   onAddAt: (x: number, y: number) => void; // add mode: tap position (0..1)
   onDrawBox: (rect: FracRect) => void; // add mode: a box drawn by dragging
   begin: () => void;
@@ -203,6 +209,7 @@ export function BoxEditor(props: Props) {
 
   const onSurfaceClick = (e: React.MouseEvent) => {
     if (swallowClick()) return;
+    if (props.mode === 'several') return; // a stray tap mustn't lose the picks
     if (props.mode !== 'add') {
       props.onSelect(null);
       return;
@@ -252,8 +259,11 @@ export function BoxEditor(props: Props) {
         <img src={props.image} alt="Your pin board" className="block w-full select-none" draggable={false} />
 
         {props.boxes.map((b) => {
-          const selected = b.id === props.selectedId;
-          const label = b.removed ? '✕' : String(++number);
+          if (!b.removed) ++number; // numbers stay the same when removed boxes are hidden
+          if (b.removed && props.hideRemoved) return null;
+          const picking = props.mode === 'several';
+          const selected = picking ? !!props.picked?.has(b.id) : b.id === props.selectedId;
+          const label = b.removed ? '✕' : String(number);
           const style = b.removed
             ? 'border-dashed border-white/80 bg-black/30 opacity-70'
             : b.flag
@@ -276,19 +286,20 @@ export function BoxEditor(props: Props) {
               key={b.id}
               role="button"
               tabIndex={0}
-              aria-label={`${b.removed ? 'Removed box' : `Pin ${label}`}${selected ? ', selected' : ''}`}
+              aria-label={`${b.removed ? 'Removed box' : `Pin ${label}`}${selected ? (picking ? ', picked' : ', selected') : ''}`}
               aria-pressed={selected}
               onClick={(e) => {
                 e.stopPropagation();
                 if (swallowClick()) return;
-                if (props.mode === 'merge') props.onTapBox(b.id);
+                if (props.mode === 'merge' || picking) props.onTapBox(b.id);
                 else if (props.mode === 'select') props.onSelect(selected ? null : b.id);
                 else props.onSelect(b.id);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  props.onSelect(selected ? null : b.id);
+                  if (picking) props.onTapBox(b.id);
+                  else props.onSelect(selected ? null : b.id);
                 }
               }}
               onPointerDown={canDrag ? (e) => {
@@ -301,7 +312,7 @@ export function BoxEditor(props: Props) {
               style={{
                 // Smaller boxes above bigger ones, removed ones lowest; the
                 // selected box above all, so its corner handles can be reached
-                zIndex: selected ? props.boxes.length + 1 : stack.get(b.id),
+                zIndex: selected && !picking ? props.boxes.length + 1 : stack.get(b.id),
                 left: `${b.x * 100}%`,
                 top: `${b.y * 100}%`,
                 width: `${b.w * 100}%`,
@@ -314,6 +325,11 @@ export function BoxEditor(props: Props) {
               <span className={`pointer-events-none absolute -left-0.5 -top-0.5 rounded-br px-1 text-[10px] font-bold leading-4 ${badge}`}>
                 {label}
               </span>
+              {picking && selected && (
+                <span className="pointer-events-none absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow">
+                  <Check className="h-3 w-3" strokeWidth={3} />
+                </span>
+              )}
               {canDrag &&
                 handles.map((h) => (
                   <span

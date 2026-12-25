@@ -1,7 +1,10 @@
 // Bulk Pin Scanner box editor (Phase 5, P1): regression tests for the four
 // editor bugs. Pure logic only: the editor component calls these functions.
 import { describe, expect, it } from 'vitest';
-import { addRect, fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, stackOrder, type EditBox } from '@/lib/scanner/boxes';
+import {
+  addRect, fromDetected, MIN_SIZE, resizeBox, rotateBoxes, setRemoved, setRemovedMany, stackOrder, summarize, type EditBox,
+} from '@/lib/scanner/boxes';
+import { livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
 import { addedSince, cancelDrag, drawTo, dragTo, DRAG_THRESHOLD_PX, pressBox, pressDraw } from '@/lib/scanner/drag';
 import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, MAX_UNDO, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
@@ -503,5 +506,53 @@ describe('P4: add mode counts what was added', () => {
     const before = new Set(s.boxes.map((b) => b.id));
     s = commitBoxes(s, addRect(s.boxes, 0.6, 0.1, 0.1, 0.1).list);
     expect(addedSince(rotateEdit(s, 90).boxes, before)).toBe(1);
+  });
+});
+
+describe('P5: select several', () => {
+  const four = () => fromDetected([box(0, 0, 0.1, 0.1), box(0.2, 0, 0.1, 0.1), box(0.4, 0, 0.1, 0.1), box(0.6, 0, 0.1, 0.1)]);
+
+  it('a tap picks a box, a second tap unpicks it', () => {
+    const picks = togglePick(new Set(), 'a');
+    expect([...picks]).toEqual(['a']);
+    expect(togglePick(picks, 'a').size).toBe(0);
+    expect(picks.size).toBe(1); // the old set is not changed
+  });
+
+  it('removing the picked boxes is one undo step, and undo brings them all back', () => {
+    const list = four();
+    const s0: EditState = { ...emptyEdit(), boxes: list };
+    const ids = new Set([list[0].id, list[2].id, list[3].id]);
+    const s1 = commitBoxes(s0, setRemovedMany(list, ids, true));
+    expect(summarize(s1.boxes)).toMatchObject({ pins: 1, removed: 3 });
+    expect(s1.history).toHaveLength(1);
+    const back = undoEdit(s1);
+    expect(summarize(back.boxes)).toMatchObject({ pins: 4, removed: 0 });
+    expect(summarize(redoEdit(back).boxes)).toMatchObject({ pins: 1, removed: 3 });
+  });
+
+  it('restoring several works the same way and leaves other boxes alone', () => {
+    const base = four();
+    const all = setRemovedMany(base, new Set(base.map((b) => b.id)), true);
+    const restored = setRemovedMany(all, new Set([base[1].id]), false);
+    expect(restored.map((b) => b.removed)).toEqual([true, false, true, true]);
+    expect(restored[0]).toBe(all[0]); // unchanged boxes are the same objects
+  });
+
+  it('counts and splits the picks into boxes to remove and boxes to restore', () => {
+    const base = four();
+    const list = setRemoved(base, base[1].id, true);
+    const picks = new Set([base[0].id, base[1].id, base[2].id]);
+    expect(pickCounts(list, picks)).toEqual({ live: 2, removed: 1 });
+    expect([...picksOfKind(list, picks, false)].sort()).toEqual([base[0].id, base[2].id].sort());
+    expect([...picksOfKind(list, picks, true)]).toEqual([base[1].id]);
+  });
+
+  it('picks of boxes that no longer exist, or are hidden, do not count', () => {
+    const base = four();
+    const list = setRemoved(base, base[1].id, true);
+    const picks = new Set([base[0].id, base[1].id, 'gone']);
+    expect([...livePicks(list, picks, false)].sort()).toEqual([base[0].id, base[1].id].sort());
+    expect([...livePicks(list, picks, true)]).toEqual([base[0].id]);
   });
 });

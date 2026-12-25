@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
-  Camera, Check, Combine, ImageIcon, Loader2, Plus, RotateCcw, RotateCw, ScanSearch, ShieldCheck, SplitSquareHorizontal,
+  Camera, Check, CheckSquare, Combine, Eye, EyeOff, ImageIcon, Loader2, Plus, RotateCcw, RotateCw, ScanSearch, ShieldCheck, SplitSquareHorizontal,
   Redo2, Scissors, Trash2, Undo2, Undo, X, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { loadPhoto, previewUrl, detectionPixels, ScannerImageError, type LoadedPhoto } from '@/lib/scanner/image';
@@ -26,7 +26,7 @@ import {
   type Sensitivity,
 } from '@/lib/scanner/types';
 import {
-  addBox, addRect, confirmBox, fromDetected, mergeBoxes, setRemoved, splitBox, summarize, typicalSize,
+  addBox, addRect, confirmBox, fromDetected, mergeBoxes, setRemoved, setRemovedMany, splitBox, summarize, typicalSize,
   type EditBox,
 } from '@/lib/scanner/boxes';
 import { addedSince, type FracRect } from '@/lib/scanner/drag';
@@ -34,6 +34,7 @@ import {
   commitBoxes, dropStep, emptyEdit, endNudge, keepSelection, nudgeEdit, NUDGE, NUDGE_BIG, redoEdit, rotateEdit,
   saveStep, undoEdit, type EditState,
 } from '@/lib/scanner/history';
+import { livePicks, pickCounts, picksOfKind, togglePick } from '@/lib/scanner/picks';
 import { BoxEditor, type EditMode } from './box-editor';
 import { CropGallery, type Crop } from './crop-gallery';
 import { cropBox, DEFAULT_CROP_PADDING } from '@/lib/scanner/crop';
@@ -98,6 +99,9 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   const [mode, setMode] = useState<EditMode>('select');
   // Add mode: the boxes there were when it began, to count what was added
   const [addStart, setAddStart] = useState<ReadonlySet<string>>(() => new Set());
+  // Select several: the boxes picked so far; and whether removed boxes are hidden
+  const [picks, setPicks] = useState<ReadonlySet<string>>(() => new Set());
+  const [hideRemoved, setHideRemoved] = useState(false);
 
   // The cut pin images (full resolution), one per box
   const [crops, setCrops] = useState<Crop[]>([]);
@@ -169,6 +173,29 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
 
   const selected = boxes.find((b) => b.id === selectedId) ?? null;
 
+  // Select several: only picks that still exist and are on screen count
+  const picked = livePicks(boxes, picks, hideRemoved);
+  const pickedCount = pickCounts(boxes, picked);
+  const startSeveral = () => {
+    setPicks(new Set());
+    setSelectedId(null);
+    setMode('several');
+  };
+  // Remove (or restore) every picked box of that kind: one undo step. The
+  // mode stays on for the next lot.
+  const removePicked = useCallback((removed: boolean) => {
+    const ids = picksOfKind(boxes, picked, !removed);
+    if (ids.size === 0) return;
+    commit(setRemovedMany(boxes, ids, removed));
+    setPicks(new Set());
+  }, [boxes, picked, commit]);
+
+  // Hiding removed boxes: a selected removed box can't stay selected
+  const toggleHideRemoved = () => {
+    if (!hideRemoved && selected?.removed) setSelectedId(null);
+    setHideRemoved(!hideRemoved);
+  };
+
   const removeSelected = useCallback(() => {
     if (!selectedId) return;
     commit(setRemoved(boxes, selectedId, true));
@@ -214,6 +241,9 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
       } else if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && key === 'y') {
         e.preventDefault();
         redo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'several') {
+        e.preventDefault();
+        removePicked(true);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
         e.preventDefault();
         removeSelected();
@@ -236,7 +266,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [stage, active, mode, selectedId, selected, removeSelected, undo, redo]);
+  }, [stage, active, mode, selectedId, selected, removeSelected, removePicked, undo, redo]);
 
   // Warn before leaving while there is marked or cut work to lose
   const hasWork = boxes.length > 0 && (stage === 'results' || stage === 'cutting' || stage === 'crops');
@@ -353,6 +383,10 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
   };
 
   const onTapBox = (id: string) => {
+    if (mode === 'several') {
+      setPicks((p) => togglePick(p, id));
+      return;
+    }
     if (mode === 'merge' && selectedId && id !== selectedId) {
       commit(mergeBoxes(boxes, selectedId, id));
       setMode('select');
@@ -556,6 +590,25 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
                     <Check className="mr-1 h-4 w-4" /> Done
                   </Button>
                 </>
+              ) : mode === 'several' ? (
+                <>
+                  <span className="font-medium text-primary">Tap boxes to pick them.</span>
+                  <span className="tabular-nums text-muted-foreground" aria-live="polite">
+                    {picked.size} picked
+                  </span>
+                  <Button size="sm" variant="outline" onClick={() => removePicked(true)}
+                    disabled={pickedCount.live === 0} className={TOUCH}>
+                    <Trash2 className="mr-1 h-4 w-4" /> Remove{pickedCount.live > 0 && ` (${pickedCount.live})`}
+                  </Button>
+                  {pickedCount.removed > 0 && (
+                    <Button size="sm" variant="outline" onClick={() => removePicked(false)} className={TOUCH}>
+                      <Undo className="mr-1 h-4 w-4" /> Restore ({pickedCount.removed})
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => setMode('select')} className={TOUCH}>
+                    <Check className="mr-1 h-4 w-4" /> Done
+                  </Button>
+                </>
               ) : mode === 'merge' ? (
                 <>
                   <span className="font-medium text-primary">Tap the box to join with the selected one.</span>
@@ -573,6 +626,17 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
                     className={`bg-secondary text-secondary-foreground hover:bg-accent ${TOUCH}`}>
                     <Plus className="mr-1 h-4 w-4" /> Add a pin
                   </Button>
+                  {boxes.length > 1 && (
+                    <Button size="sm" variant="outline" onClick={startSeveral} className={TOUCH}>
+                      <CheckSquare className="mr-1 h-4 w-4" /> Select several
+                    </Button>
+                  )}
+                  {counts.removed > 0 && (
+                    <Button size="sm" variant="outline" onClick={toggleHideRemoved} aria-pressed={hideRemoved} className={TOUCH}>
+                      {hideRemoved ? <Eye className="mr-1 h-4 w-4" /> : <EyeOff className="mr-1 h-4 w-4" />}
+                      {hideRemoved ? `Show removed (${counts.removed})` : `Hide removed (${counts.removed})`}
+                    </Button>
+                  )}
                   <span className="text-muted-foreground">Tap a box to move, resize, remove, split or join it.</span>
                 </>
               )}
@@ -589,6 +653,8 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
             mode={editing ? mode : 'select'}
             onSelect={editing ? setSelectedId : () => {}}
             onTapBox={onTapBox}
+            picked={picked}
+            hideRemoved={hideRemoved}
             onAddAt={onAddAt}
             onDrawBox={onDrawBox}
             actions={editing && mode === 'select' && boxActions.length > 0 ? boxActions.map((a) => (
@@ -652,7 +718,7 @@ export function BulkPinScanner({ active, maxPerRound, onContinue }: Props) {
                   <span><span className="mr-1 inline-block h-3 w-3 border-2 border-secondary align-middle" />Found</span>
                   <span><span className="mr-1 inline-block h-3 w-3 border-2 border-sky-400 align-middle" />Added or adjusted by you</span>
                   <span><span className="mr-1 inline-block h-3 w-3 border-2 border-dashed border-rose-500 align-middle" />Check this one</span>
-                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-dashed border-gray-400 bg-black/30 align-middle" />Removed (tap to restore)</span>
+                  <span><span className="mr-1 inline-block h-3 w-3 border-2 border-dashed border-gray-400 bg-black/30 align-middle" />Removed (tap to restore{hideRemoved ? '; hidden now' : ''})</span>
                 </div>
               </CardContent>
             </Card>

@@ -157,3 +157,8 @@ export function rotateBoxes(list: EditBox[], by: 90 | -90): EditBox[] {
       : { ...b, x: b.y, y: 1 - (b.x + b.w), w: b.h, h: b.w }
   );
 }
+
+// Removes (or restores) several boxes at once: one change, so one undo step
+export function setRemovedMany(list: EditBox[], ids: ReadonlySet<string>, removed: boolean): EditBox[] {
+  return list.map((b) => (ids.has(b.id) && b.removed !== removed ? { ...b, removed } : b));
+}
