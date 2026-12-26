@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createFranchiseSchema } from '@/lib/validations';
+import { createLabel } from '@/lib/lookup-create';
 import { logError } from '@/lib/log';
 import { visiblePinsWhere } from '@/lib/pin-access';
 
@@ -39,42 +39,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/lookup/franchises
+// POST /api/lookup/franchises - staff only (see src/lib/lookup-create.ts)
 export async function POST(req: NextRequest) {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const body = await req.json();
-    const validated = createFranchiseSchema.safeParse(body);
-
-    if (!validated.success) {
-      return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
-        { status: 400 }
-      );
-    }
-
-    const existing = await prisma.franchise.findUnique({
-      where: { name: validated.data.name },
-    });
-
-    if (existing) {
-      return NextResponse.json(existing);
-    }
-
-    const franchise = await prisma.franchise.create({
-      data: validated.data,
-    });
-
-    return NextResponse.json(franchise, { status: 201 });
-  } catch (error) {
-    logError('Error creating franchise', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
-  }
+  return createLabel(req, 'franchise');
 }

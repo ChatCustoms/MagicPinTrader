@@ -114,16 +114,9 @@ export const setSubmissionSchema = z
   .refine((s) => new Set(s.pinIds).size === s.pinIds.length, { message: 'A pin is listed twice', path: ['pinIds'] })
   .refine((s) => !s.coverPinId || s.pinIds.includes(s.coverPinId), { message: 'The cover must be one of the set\'s pins', path: ['coverPinId'] });
 
-export const createCharacterSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-});
-
-export const createFranchiseSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-});
-
-export const createTagSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+// A character, franchise or tag name (staff only; see src/lib/lookup-create.ts)
+export const createLabelSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100, 'Keep the name under 100 characters'),
 });
 
 // Trade listing schemas
@@ -208,9 +201,7 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type CreatePinInput = z.infer<typeof createPinSchema>;
 export type UpdatePinInput = z.infer<typeof updatePinSchema>;
 export type CreateSetInput = z.infer<typeof createSetSchema>;
-export type CreateCharacterInput = z.infer<typeof createCharacterSchema>;
-export type CreateFranchiseInput = z.infer<typeof createFranchiseSchema>;
-export type CreateTagInput = z.infer<typeof createTagSchema>;
+export type CreateLabelInput = z.infer<typeof createLabelSchema>;
 export type CreateTradeListingInput = z.infer<typeof createTradeListingSchema>;
 export type UpdateTradeListingInput = z.infer<typeof updateTradeListingSchema>;
 export type CsvPinRowInput = z.infer<typeof csvPinRowSchema>;

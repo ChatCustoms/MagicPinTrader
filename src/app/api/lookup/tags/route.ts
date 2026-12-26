@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createTagSchema } from '@/lib/validations';
+import { createLabel } from '@/lib/lookup-create';
 import { logError } from '@/lib/log';
 import { visiblePinsWhere } from '@/lib/pin-access';
 
@@ -39,42 +39,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/lookup/tags
+// POST /api/lookup/tags - staff only (see src/lib/lookup-create.ts)
 export async function POST(req: NextRequest) {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const body = await req.json();
-    const validated = createTagSchema.safeParse(body);
-
-    if (!validated.success) {
-      return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
-        { status: 400 }
-      );
-    }
-
-    const existing = await prisma.tag.findUnique({
-      where: { name: validated.data.name },
-    });
-
-    if (existing) {
-      return NextResponse.json(existing);
-    }
-
-    const tag = await prisma.tag.create({
-      data: validated.data,
-    });
-
-    return NextResponse.json(tag, { status: 201 });
-  } catch (error) {
-    logError('Error creating tag', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
-  }
+  return createLabel(req, 'tag');
 }
