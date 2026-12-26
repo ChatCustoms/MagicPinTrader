@@ -244,7 +244,7 @@ export async function actOnOffer(me: string, offerId: string, action: OfferActio
           fromUserId: true,
           toUserId: true,
           status: true,
-          items: { select: { side: true, pinId: true, pin: { select: { title: true } } } },
+          items: { select: { side: true, pinId: true, pin: { select: { title: true, status: true, duplicateOfId: true } } } },
         },
       });
       if (!offer || (offer.fromUserId !== me && offer.toUserId !== me)) throw new OfferError('Offer not found', 404);
@@ -276,6 +276,12 @@ export async function actOnOffer(me: string, offerId: string, action: OfferActio
       } else {
         // CONFIRM: "the swap really happened"
         if (offer.status !== 'ACCEPTED') throw new OfferError('Only an accepted offer can be marked as traded');
+        // A pin taken out of the catalog after the offer was accepted (taken
+        // down or merged by a moderator) can't change hands through the app
+        const removed = offer.items.find((i) => i.pin.status !== 'APPROVED' || i.pin.duplicateOfId !== null);
+        if (removed) {
+          throw new OfferError(`"${removed.pin.title}" was removed from the catalog, so this trade can't be completed. Cancel the offer or make a new one.`, 409);
+        }
         // Record only this trader's own confirmation, and only once
         const mine = isSender ? ('fromConfirmedAt' as const) : ('toConfirmedAt' as const);
         const { count } = await tx.tradeOffer.updateMany({

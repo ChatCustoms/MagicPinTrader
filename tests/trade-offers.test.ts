@@ -440,3 +440,42 @@ describe('two actions at the same moment', () => {
     expect(await statusOf(loserOffer)).toBe('ACCEPTED');
   });
 });
+
+// ---------- pins removed from the catalog (F21) ----------
+
+describe('a pin removed from the catalog after the offer was accepted', () => {
+  it("can't be traded: confirming is refused and nothing moves", async () => {
+    const t = await accepted();
+    await actOnOffer(t.a.id, t.offerId, 'CONFIRM');
+    await prisma.pin.update({ where: { id: t.theirs.id }, data: { status: 'REJECTED' } }); // taken down
+    await expect(actOnOffer(t.b.id, t.offerId, 'CONFIRM')).rejects.toMatchObject({ status: 409 });
+    const o = await prisma.tradeOffer.findUniqueOrThrow({ where: { id: t.offerId } });
+    expect(o.status).toBe('ACCEPTED');
+    expect(o.toConfirmedAt).toBeNull();
+    expect(await owned(t.b.id, t.theirs.id)).toBe(1);
+    expect(await owned(t.a.id, t.theirs.id)).toBe(0);
+    expect(await owned(t.a.id, t.mine.id)).toBe(1);
+    // The traders can still cancel it
+    await actOnOffer(t.b.id, t.offerId, 'CANCEL');
+    expect(await statusOf(t.offerId)).toBe('CANCELLED');
+  });
+
+  it('is refused before anyone has confirmed, and for a merged-away pin', async () => {
+    const t = await accepted();
+    const keep = await makePin(t.a.id);
+    await prisma.pin.update({ where: { id: t.mine.id }, data: { duplicateOfId: keep.id } });
+    await expect(actOnOffer(t.a.id, t.offerId, 'CONFIRM')).rejects.toMatchObject({ status: 409 });
+    expect((await prisma.tradeOffer.findUniqueOrThrow({ where: { id: t.offerId } })).fromConfirmedAt).toBeNull();
+  });
+
+  it('can be traded again once a moderator restores it', async () => {
+    const t = await accepted();
+    await prisma.pin.update({ where: { id: t.theirs.id }, data: { status: 'REJECTED' } });
+    await expect(actOnOffer(t.a.id, t.offerId, 'CONFIRM')).rejects.toMatchObject({ status: 409 });
+    await prisma.pin.update({ where: { id: t.theirs.id }, data: { status: 'APPROVED' } });
+    await actOnOffer(t.a.id, t.offerId, 'CONFIRM');
+    await actOnOffer(t.b.id, t.offerId, 'CONFIRM');
+    expect(await statusOf(t.offerId)).toBe('COMPLETED');
+    expect(await owned(t.a.id, t.theirs.id)).toBe(1);
+  });
+});
