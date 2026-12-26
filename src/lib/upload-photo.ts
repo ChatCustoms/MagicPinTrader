@@ -62,7 +62,8 @@ interface UploadSignature {
   cloudName: string;
   apiKey: string;
   timestamp: number;
-  folder: string;
+  public_id: string;
+  overwrite: string;
   allowed_formats: string;
   transformation: string;
   signature: string;
@@ -84,7 +85,8 @@ export async function uploadPhoto(file: File): Promise<string> {
   form.append('file', jpeg, 'photo.jpg');
   form.append('api_key', sig.apiKey);
   form.append('timestamp', String(sig.timestamp));
-  form.append('folder', sig.folder);
+  form.append('public_id', sig.public_id);
+  form.append('overwrite', sig.overwrite);
   form.append('allowed_formats', sig.allowed_formats);
   form.append('transformation', sig.transformation);
   form.append('signature', sig.signature);

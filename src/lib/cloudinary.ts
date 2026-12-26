@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { v2 as cloudinary } from 'cloudinary';
 
 // Server-only. Photos never pass through our server: the browser resizes
@@ -23,13 +24,20 @@ export function userUploadFolder(userId: string): string {
 
 // These exact parameters are signed, so the browser has to send them
 // unchanged: Cloudinary rejects the upload if any were altered.
+// - public_id: a random name in the user's folder, chosen here. With
+//   overwrite=false, uploading again with the same signature finds that
+//   name taken and stores nothing new, so one signature makes at most one
+//   file (a signature otherwise stays valid for an hour, for any number of
+//   uploads). The full path goes in public_id rather than in `folder`, which
+//   gives the same delivery URL in Cloudinary's fixed and dynamic folder modes.
 // - allowed_formats: only JPEG (the browser re-encodes every photo to JPEG)
 // - transformation: Cloudinary shrinks anything larger than 1600px on
 //   its way in, as a backstop to the browser's own resize to 1024px
 export function signUpload(userId: string) {
   const params = {
     timestamp: Math.round(Date.now() / 1000),
-    folder: userUploadFolder(userId),
+    public_id: `${userUploadFolder(userId)}/${randomBytes(16).toString('base64url')}`,
+    overwrite: 'false',
     allowed_formats: 'jpg',
     transformation: 'c_limit,w_1600,h_1600',
   };
