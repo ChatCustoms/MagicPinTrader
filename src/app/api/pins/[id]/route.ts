@@ -7,6 +7,7 @@ import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
+import { pinFor } from '@/lib/pin-response';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -96,9 +97,10 @@ export async function GET(req: NextRequest, context: RouteParams) {
       select: { reason: true, details: true, status: true, createdAt: true },
     });
 
+    // Staff-only fields (moderator's note, submitter, moderator) only for staff
     const { collectionItems, ...catalog } = pin;
     return NextResponse.json({
-      ...catalog,
+      ...pinFor(catalog, session.user),
       myItems: collectionItems,
       tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: collectionItem.user })),
       canEdit,
@@ -227,7 +229,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
       },
     });
 
-    return NextResponse.json(pin);
+    return NextResponse.json(pinFor(pin, session.user));
   } catch (error) {
     if (error instanceof SetSubmissionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

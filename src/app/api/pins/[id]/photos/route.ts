@@ -5,6 +5,7 @@ import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { z } from 'zod';
 import { canEditPin, canSeePin } from '@/lib/pin-access';
 import { logError } from '@/lib/log';
+import { pinFor } from '@/lib/pin-response';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 
 const MAX_PHOTOS_PER_PIN = 5;
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest, context: RouteParams) {
       },
     });
 
-    return NextResponse.json(pin);
+    return NextResponse.json(pin && pinFor(pin, session.user));
   } catch (error) {
     logError('Error adding photos', error);
     return NextResponse.json(
@@ -161,7 +162,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       },
     });
 
-    return NextResponse.json(pin);
+    return NextResponse.json(pin && pinFor(pin, session.user));
   } catch (error) {
     logError('Error deleting photos', error);
     return NextResponse.json(

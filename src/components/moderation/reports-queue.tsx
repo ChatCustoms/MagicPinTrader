@@ -68,16 +68,21 @@ export function ReportsQueue() {
     }
   };
 
-  const reject = (pinId: string) =>
-    act(pinId, async () => {
+  // An approved pin is taken down; one still waiting is simply rejected
+  const reject = (pin: Group['pin']) =>
+    act(pin.id, async () => {
       const res = await fetch('/api/pins/moderate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pinId, action: 'REJECT', notes: 'Rejected after a report' }),
+        body: JSON.stringify({
+          pinId: pin.id,
+          action: pin.status === 'APPROVED' ? 'TAKE_DOWN' : 'REJECT',
+          notes: 'Rejected after a report',
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not reject the pin');
-      await close(pinId, 'RESOLVE');
+      await close(pin.id, 'RESOLVE');
     }, 'Pin rejected and reports resolved');
 
   if (!groups) {
@@ -132,7 +137,7 @@ export function ReportsQueue() {
                 <Merge className="mr-1.5 h-4 w-4" /> Merge into…
               </Button>
               {pin.status !== 'REJECTED' && (
-                <Button size="sm" variant="outline" disabled={busy === pin.id} onClick={() => reject(pin.id)}
+                <Button size="sm" variant="outline" disabled={busy === pin.id} onClick={() => reject(pin)}
                   className="border-red-600 text-red-600 hover:bg-red-600 hover:text-white">
                   <XCircle className="mr-1.5 h-4 w-4" /> Reject pin
                 </Button>

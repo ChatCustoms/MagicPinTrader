@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/log';
+import { pinFor } from '@/lib/pin-response';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { isStaff } from '@/lib/pin-access';
 import { FINGERPRINT_MODEL, embeddingSchema, normalize, toVectorLiteral } from '@/lib/fingerprint';
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
         },
       },
     });
-    const byId = new Map(pins.map(({ collectionItems, ...pin }) => [pin.id, { ...pin, myItems: collectionItems }]));
+    const byId = new Map(pins.map(({ collectionItems, ...pin }) => [pin.id, { ...pinFor(pin, session.user), myItems: collectionItems }]));
 
     return NextResponse.json({
       matches: ranked

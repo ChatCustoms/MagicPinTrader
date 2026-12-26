@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma';
 import { addToCollectionSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin } from '@/lib/pin-access';
+import { pinFor } from '@/lib/pin-response';
 import { visibleSetsWhere } from '@/lib/set-access';
 import { logError } from '@/lib/log';
 
@@ -75,7 +76,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     return NextResponse.json({
-      items,
+      items: items.map(({ pin, ...item }) => ({ ...item, pin: pinFor(pin, session.user) })),
       pagination: { page: q.page, limit: q.limit, total, totalPages: Math.ceil(total / q.limit) },
     });
   } catch (error) {

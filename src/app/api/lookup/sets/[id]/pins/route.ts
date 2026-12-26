@@ -13,6 +13,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
+import { pinFor } from '@/lib/pin-response';
 import { canEditPin, visiblePinsWhere } from '@/lib/pin-access';
 import { canSeeSet } from '@/lib/set-access';
 import { describe, recordChange, snapshotOf, type SetSnapshot } from '@/lib/set-history';
@@ -83,7 +84,7 @@ export async function GET(
     // Flatten to just the pins; myKinds says whether the viewer owns /
     // wishes for each one
     const pins = set.pins.map(({ pin: { collectionItems, ...pin } }) => ({
-      ...pin,
+      ...pinFor(pin, session.user),
       myKinds: collectionItems.map((i) => i.kind),
     }));
 

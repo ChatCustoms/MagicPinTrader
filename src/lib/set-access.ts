@@ -35,6 +35,19 @@ export function canSeeModeration(set: CatalogSet, viewer: Viewer): boolean {
   return isStaff(viewer) || (set.createdById !== null && set.createdById === viewer.id);
 }
 
+// A set row as the viewer may see it: the moderation details and the
+// contributor's account id only for the contributor and staff (others see
+// the contributor's display name where a route adds it)
+const SET_MODERATION_FIELDS = ['moderationNotes', 'moderatedById', 'moderatedAt', 'createdById'] as const;
+type SetModerationField = (typeof SET_MODERATION_FIELDS)[number];
+type ShownSet<T> = Omit<T, SetModerationField> & Partial<Pick<T, Extract<keyof T, SetModerationField>>>;
+export function setFor<T extends CatalogSet & Record<SetModerationField, unknown>>(set: T, viewer: Viewer): ShownSet<T> {
+  if (canSeeModeration(set, viewer)) return set;
+  const shown = { ...set } as Record<string, unknown>;
+  for (const f of SET_MODERATION_FIELDS) delete shown[f];
+  return shown as ShownSet<T>;
+}
+
 // Prisma `where` for the sets a viewer may see in lists
 export function visibleSetsWhere(viewer: Viewer): Prisma.SetWhereInput {
   if (isStaff(viewer)) return { status: { not: 'ARCHIVED' } };

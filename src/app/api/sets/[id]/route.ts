@@ -12,7 +12,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { setSubmissionSchema } from '@/lib/validations';
 import { visiblePinsWhere } from '@/lib/pin-access';
-import { canEditSet, canSeeModeration, canSeeSet } from '@/lib/set-access';
+import { canEditSet, canSeeSet, setFor } from '@/lib/set-access';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { describe, recordChange, snapshotOf } from '@/lib/set-history';
 import { logError } from '@/lib/log';
@@ -56,11 +56,10 @@ export async function GET(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Set not found' }, { status: 404 });
     }
 
-    const { pins, createdBy, moderationNotes, moderatedById, moderatedAt, ...fields } = set;
+    const { pins, createdBy, ...fields } = set;
     return NextResponse.json({
-      ...fields,
+      ...setFor(fields, session.user),
       contributor: createdBy?.name ?? null,
-      ...(canSeeModeration(set, session.user) && { moderationNotes, moderatedById, moderatedAt }),
       pins: pins.map((p) => p.pin),
       canEdit: canEditSet(set, session.user),
       isMine: set.createdById === session.user.id,

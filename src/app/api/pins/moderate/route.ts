@@ -5,16 +5,23 @@ import { pinSetsFor } from '@/lib/set-access';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
+import { decisionBlocked, PIN_DECISIONS, PIN_TRANSITIONS } from '@/lib/pin-moderation';
 
 const moderatePinSchema = z.object({
   pinId: z.string(),
-  action: z.enum(['APPROVE', 'REJECT']),
+  // APPROVE / REJECT: a pending pin. RESTORE: a rejected pin back to
+  // approved. TAKE_DOWN: an approved pin rejected (after a report).
+  // See src/lib/pin-moderation.ts.
+  action: z.enum(PIN_DECISIONS),
   notes: z.string().optional(),
   // Lets staff name an "Unnamed pin" (from Add many) as they approve it
   title: z.string().trim().min(1).max(200).optional(),
 });
 
 // POST /api/pins/moderate - Approve or reject a pin (moderators/admins only)
+// A decision that doesn't fit the pin's current status (already decided,
+// merged, or changed by another moderator a moment ago) gets a 409 and
+// changes nothing.
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
@@ -31,7 +38,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const validated = moderatePinSchema.safeParse(body);
 
     if (!validated.success) {
@@ -61,24 +68,41 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
 
+    const blocked = decisionBlocked(action, pin);
+    if (blocked) {
+      return NextResponse.json({ error: blocked, status: pin.status }, { status: 409 });
+    }
+    const { from, to } = PIN_TRANSITIONS[action];
+
     // Pins added without a name stay out of the catalog until named
-    if (action === 'APPROVE' && isUnnamedPin(title ?? pin.title)) {
+    if (to === 'APPROVED' && isUnnamedPin(title ?? pin.title)) {
       return NextResponse.json(
         { error: 'Give this pin a name (Edit) before approving it' },
         { status: 400 }
       );
     }
 
-    // Update pin status
-    const updatedPin = await prisma.pin.update({
-      where: { id: pinId },
+    // Only if the pin is still as checked above: another moderator may have
+    // decided or merged it in the meantime (the bulk route does the same)
+    const { count } = await prisma.pin.updateMany({
+      where: { id: pinId, status: from, duplicateOfId: null },
       data: {
-        status: action === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        status: to,
         ...(title && { title }),
         moderatedById: session.user.id,
         moderatedAt: new Date(),
         moderationNotes: notes || null,
       },
+    });
+    if (count === 0) {
+      return NextResponse.json(
+        { error: 'This pin was changed by someone else just now. Reload and try again.' },
+        { status: 409 }
+      );
+    }
+
+    const updatedPin = await prisma.pin.findUniqueOrThrow({
+      where: { id: pinId },
       include: {
         photos: true,
         franchise: true,
@@ -114,7 +138,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       pin: updatedPin,
-      message: `Pin ${action === 'APPROVE' ? 'approved' : 'rejected'} successfully`,
+      message: `Pin ${to === 'APPROVED' ? 'approved' : 'rejected'} successfully`,
     });
   } catch (error) {
     logError('Error moderating pin', error);

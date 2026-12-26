@@ -366,7 +366,7 @@ export default function ModerationPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           pinId,
-          action: 'APPROVE',
+          action: 'RESTORE', // rejected -> approved (plain APPROVE is for pending pins)
           notes: 'Restored from rejected status',
           title: nameFor(pinId),
         }),

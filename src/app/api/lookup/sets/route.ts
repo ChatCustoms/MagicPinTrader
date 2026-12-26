@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { createSetSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { isStaff, visiblePinsWhere } from '@/lib/pin-access';
-import { canSeeModeration, visibleSetsWhere } from '@/lib/set-access';
+import { setFor, visibleSetsWhere } from '@/lib/set-access';
 
 // GET /api/lookup/sets
 // The sets this viewer may see (approved ones, plus their own submissions;
@@ -63,9 +63,8 @@ export async function GET(req: NextRequest) {
     const ownedOf = new Map(owned.map((o) => [o.setId, o._count._all]));
     const wishedOf = new Map(wished.map((w) => [w.setId, w._count._all]));
     return NextResponse.json(
-      sets.map(({ moderationNotes, moderatedById, moderatedAt, ...set }) => ({
-        ...set,
-        ...(canSeeModeration(set, session.user) && { moderationNotes, moderatedById, moderatedAt }),
+      sets.map((set) => ({
+        ...setFor(set, session.user),
         _count: { pins: totalOf.get(set.id) ?? 0 },
         ownedCount: ownedOf.get(set.id) ?? 0,
         wishlistCount: wishedOf.get(set.id) ?? 0,
@@ -106,7 +105,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return NextResponse.json(existing);
+      // Someone else's published set, most likely: no moderation details
+      return NextResponse.json(setFor(existing, session.user));
     }
 
     // Sets from staff are approved straight away; anyone else's wait for

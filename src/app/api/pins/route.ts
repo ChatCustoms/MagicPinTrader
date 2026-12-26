@@ -23,6 +23,7 @@ import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
+import { pinFor } from '@/lib/pin-response';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
@@ -218,7 +219,7 @@ export async function GET(req: NextRequest) {
     // RETURN RESPONSE
     // ----------------------------------------
     return NextResponse.json({
-      pins: pins.map(({ collectionItems, ...pin }) => ({ ...pin, myItems: collectionItems })),
+      pins: pins.map(({ collectionItems, ...pin }) => ({ ...pinFor(pin, session.user), myItems: collectionItems })),
       pagination: {
         page: filters.page,
         limit: filters.limit,
@@ -517,7 +518,7 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     const { collectionItems, ...created } = pin;
     return NextResponse.json({
-      pin: { ...created, myItems: collectionItems },
+      pin: { ...pinFor(created, session.user), myItems: collectionItems },
       message: 'Pin submitted for moderation and added to your collection.',
     }, { status: 201 });
   } catch (error) {

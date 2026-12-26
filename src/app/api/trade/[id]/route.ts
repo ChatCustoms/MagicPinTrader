@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { updateTradeListingSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
+import { publicPin } from '@/lib/pin-response';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -63,7 +64,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     });
 
     const { collectionItem, ...rest } = updated;
-    return NextResponse.json({ ...rest, pin: collectionItem.pin, user: collectionItem.user });
+    return NextResponse.json({ ...rest, pin: publicPin(collectionItem.pin), user: collectionItem.user });
   } catch (error) {
     logError('Error updating trade listing', error);
     return NextResponse.json(

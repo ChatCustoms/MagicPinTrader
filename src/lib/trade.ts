@@ -1,8 +1,11 @@
 // Shared shape of a trade listing as other users see it:
 // { ...listing, pin, user } with the pin and the lister's name, never the
-// lister's collection details (quantity, notes, price paid...).
+// lister's collection details (quantity, notes, price paid...), and only the
+// pin's public catalog fields (never its moderation details or submitter).
+// The same for every viewer, staff included: listings aren't a staff tool.
 
 import { pinSetsFor } from '@/lib/set-access';
+import { publicPin } from '@/lib/pin-response';
 
 export const listingInclude = {
   collectionItem: {
@@ -22,5 +25,5 @@ export const listingInclude = {
 
 export function presentListing<T extends { collectionItem: { pin: unknown; user: unknown } }>(listing: T) {
   const { collectionItem, ...rest } = listing;
-  return { ...rest, pin: collectionItem.pin, user: collectionItem.user };
+  return { ...rest, pin: publicPin(collectionItem.pin as object), user: collectionItem.user };
 }
