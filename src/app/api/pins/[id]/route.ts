@@ -8,6 +8,7 @@ import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
+import { contributorFeedback, mayResubmit, resubmitBlocked } from '@/lib/pin-feedback';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -106,6 +107,10 @@ export async function GET(req: NextRequest, context: RouteParams) {
       canEdit,
       isStaff: isStaff(session.user),
       myReport,
+      // The moderator's note on the caller's own rejected (or resubmitted)
+      // pin; null for anyone else (src/lib/pin-feedback.ts)
+      myFeedback: contributorFeedback(pin, session.user),
+      canResubmit: mayResubmit(pin, session.user) && resubmitBlocked(pin) === null,
       ...(fingerprinted && { fingerprintedPhotoIds: fingerprinted }),
     });
   } catch (error) {

@@ -685,19 +685,27 @@ export default function ModerationPage() {
                         {new Date(pin.createdAt).toLocaleDateString()}
                       </span>
                     </div>
-                    {/* Who moderated it (if applicable) */}
+                    {/* Who moderated it (if applicable). A pending pin that was
+                        decided before was rejected and resubmitted */}
                     {pin.moderatedBy && (
                       <div className="flex items-center gap-2">
                         <CheckCircle className="h-4 w-4" />
-                        <span>Moderated by: {pin.moderatedBy.name}</span>
+                        <span>
+                          {pin.status === 'PENDING' ? 'Rejected earlier by' : 'Moderated by'}: {pin.moderatedBy.name}
+                        </span>
                       </div>
+                    )}
+                    {pin.status === 'PENDING' && pin.moderatedAt && (
+                      <Badge variant="outline">Resubmitted after rejection</Badge>
                     )}
                   </div>
 
                   {/* MODERATION NOTES - Display existing notes */}
                   {pin.moderationNotes && (
                     <div className="bg-muted p-3 rounded-md">
-                      <p className="font-semibold text-sm mb-1">Moderation Notes</p>
+                      <p className="font-semibold text-sm mb-1">
+                        {pin.status === 'PENDING' ? 'Note from the earlier rejection' : 'Moderation Notes'}
+                      </p>
                       <p className="text-sm text-muted-foreground">{pin.moderationNotes}</p>
                     </div>
                   )}
@@ -724,10 +732,10 @@ export default function ModerationPage() {
                     <div className="space-y-3 border-t pt-4">
                       {/* Notes input */}
                       <div>
-                        <Label htmlFor={`notes-${pin.id}`}>Moderation Notes (Optional)</Label>
+                        <Label htmlFor={`notes-${pin.id}`}>Note (optional; shown to the submitter if you reject)</Label>
                         <Textarea
                           id={`notes-${pin.id}`}
-                          placeholder="Add any notes about this decision..."
+                          placeholder="If rejecting: what should the submitter fix?"
                           value={moderationNotes[pin.id] || ''}
                           onChange={(e) =>
                             setModerationNotes((prev) => ({

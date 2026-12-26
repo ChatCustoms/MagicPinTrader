@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers, Merge } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Pin as PinIcon, Calendar, Building2, Hash, Sparkles, Layers, Merge, MessageSquareWarning, Send, Clock } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { YourCopyPanel } from '@/components/pins/your-copy-panel';
@@ -35,6 +35,7 @@ export default function PinDetailPage({ params }: PinDetailProps) {
   const [selectedSets, setSelectedSets] = useState<Set<string>>(new Set());
   const [addingToSets, setAddingToSets] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [resubmitting, setResubmitting] = useState(false);
 
   // Loads the catalog pin plus the caller's own copy of it (myItems)
   const loadPin = useCallback(async () => {
@@ -70,6 +71,24 @@ export default function PinDetailPage({ params }: PinDetailProps) {
   useEffect(() => {
     loadPin();
   }, [loadPin]);
+
+  // Rejected pin: send it back for review (the button goes away once it's
+  // pending again, so it can't be sent twice)
+  const handleResubmit = async () => {
+    setResubmitting(true);
+    try {
+      const res = await fetch(`/api/pins/${id}/resubmit`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not resubmit this pin');
+      toast.success('Sent back for review. It stays private to you until a moderator approves it.');
+      await loadPin();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not resubmit this pin');
+      await loadPin();
+    } finally {
+      setResubmitting(false);
+    }
+  };
 
   const handleDelete = async () => {
     if (!confirm('Are you sure you want to delete this pin? This action cannot be undone.')) {
@@ -378,6 +397,53 @@ export default function PinDetailPage({ params }: PinDetailProps) {
               )}
             </div>
           </div>
+
+          {/* The moderator's feedback, for this pin's contributor only */}
+          {pin.myFeedback && (
+            <Card className={pin.status === 'REJECTED' ? 'border-rose-300 bg-rose-50 dark:bg-rose-950/20' : 'border-border bg-card'}>
+              <CardContent className="space-y-3 p-4 text-sm">
+                {pin.status === 'REJECTED' ? (
+                  <p className="flex items-center gap-2 text-base font-semibold">
+                    <MessageSquareWarning className="h-5 w-5 text-rose-600" /> A moderator rejected this pin
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-2 text-base font-semibold">
+                    <Clock className="h-5 w-5 text-primary" /> Resubmitted: waiting for a moderator
+                  </p>
+                )}
+                <div>
+                  <p className="font-medium">{pin.myFeedback.earlier ? 'Feedback on your earlier submission' : 'Moderator\'s feedback'}</p>
+                  <p className="mt-1 whitespace-pre-line text-muted-foreground">
+                    {pin.myFeedback.notes || 'The moderator didn\'t leave a note.'}
+                  </p>
+                </div>
+                {pin.status === 'REJECTED' ? (
+                  <>
+                    <p className="text-muted-foreground">
+                      Fix what&apos;s needed with Edit (name, details and photos), then resubmit it. It stays private to
+                      you until a moderator approves it.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {pin.canEdit && (
+                        <Button variant="outline" size="sm" asChild>
+                          <Link href={`/pins/${id}/edit`}><Edit className="mr-1.5 h-4 w-4" /> Edit</Link>
+                        </Button>
+                      )}
+                      {pin.canResubmit && (
+                        <Button size="sm" onClick={handleResubmit} disabled={resubmitting}>
+                          <Send className="mr-1.5 h-4 w-4" /> {resubmitting ? 'Resubmitting…' : 'Resubmit for review'}
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-muted-foreground">
+                    It isn&apos;t approved yet and stays private to you until a moderator approves it.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {pin.canEdit && (
             <FingerprintStatus

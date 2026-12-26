@@ -190,7 +190,7 @@ export default function IdentifyPage() {
                       {i === 0 && <Badge className="bg-primary text-primary-foreground text-xs">Best match</Badge>}
                       {m.pin.releaseYear && <Badge variant="outline" className="text-xs">{m.pin.releaseYear}</Badge>}
                       {m.pin.isLimitedEdition && <Badge variant="outline" className="text-xs">LE {m.pin.editionSize || ''}</Badge>}
-                      {m.pin.status !== 'APPROVED' && <Badge variant="outline" className="text-xs">Pending review</Badge>}
+                      {m.pin.status !== 'APPROVED' && <Badge variant="outline" className="text-xs">{m.pin.status === 'REJECTED' ? 'Rejected' : 'Pending review'}</Badge>}
                       {owned && (
                         <Badge className="bg-green-600 text-white text-xs">
                           You have this{owned.quantity > 1 ? ` (×${owned.quantity})` : ''}

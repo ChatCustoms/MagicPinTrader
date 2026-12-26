@@ -139,7 +139,7 @@ export default function MyCollectionPage() {
                       <Badge variant="outline" className="text-xs">Listed for trade</Badge>
                     )}
                     {item.pin.status !== 'APPROVED' && (
-                      <Badge variant="outline" className="text-xs">Pending review</Badge>
+                      <Badge variant="outline" className="text-xs">{item.pin.status === 'REJECTED' ? 'Rejected' : 'Pending review'}</Badge>
                     )}
                     {isUnnamedPin(item.pin.title) && (
                       <Badge className="bg-amber-500 text-white text-xs">Needs a name</Badge>

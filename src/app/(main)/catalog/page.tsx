@@ -184,7 +184,7 @@ export default function CatalogPage() {
                       )}
                       {wished && <Badge variant="outline" className="text-xs">On your wishlist</Badge>}
                       {pin.status !== 'APPROVED' && (
-                        <Badge variant="outline" className="text-xs">Pending review</Badge>
+                        <Badge variant="outline" className="text-xs">{pin.status === 'REJECTED' ? 'Rejected' : 'Pending review'}</Badge>
                       )}
                     </>
                   }
