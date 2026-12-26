@@ -6,13 +6,13 @@
  * based on the current user's permissions.
  *
  * ACCESS CONTROL:
- * - ADMIN: Full access - can view all users and change roles
- * - MODERATOR: Read-only access - can view users but not change roles
+ * - ADMIN: Full access - can view all users (with emails) and change roles
+ * - MODERATOR: Read-only access - names, roles and counts, never emails
  * - USER: No access - redirected to dashboard
  *
  * FEATURES:
- * - View all registered users in a table format
- * - See user profile images, names, emails, and roles
+ * - View registered users in a table, 50 per page, with a search box
+ * - See user profile images, names and roles (emails: admins only)
  * - View pin count for each user
  * - Admins can change user roles via dropdown
  * - Responsive design with horizontal scroll on mobile
@@ -39,15 +39,16 @@ import { CleanupPhotosButton } from '@/components/account/cleanup-photos-button'
  * User type definition
  * Represents a user record with computed counts from relations
  */
+type Pagination = { page: number; limit: number; total: number; totalPages: number };
+
 type User = {
   id: string;
   name: string;
-  email: string;
+  email?: string; // admins only
   role: 'USER' | 'MODERATOR' | 'ADMIN';
   profileImage: string | null;
-  emailVerifiedAt: string | null; // null: sign-up email not confirmed yet
+  emailVerifiedAt?: string | null; // admins only; null: sign-up email not confirmed yet
   createdAt: string;
-  updatedAt: string;
   _count: {
     pinsCreated: number;    // Number of pins this user has submitted
     collectionItems: number;  // Number of pins in this user's collection or wishlist
@@ -76,6 +77,11 @@ export default function UsersPage() {
   const [deleting, setDeleting] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState(''); // the search in effect
+  const [search, setSearch] = useState(''); // what's typed in the box
+  const [pagination, setPagination] = useState<Pagination | null>(null);
+  const allowed = status === 'authenticated' && (session?.user?.role === 'ADMIN' || session?.user?.role === 'MODERATOR');
 
   // ============================================
   // AUTHORIZATION & DATA FETCHING
@@ -103,26 +109,31 @@ export default function UsersPage() {
         return;
       }
 
-      // Authorized - fetch user list
-      fetchUsers();
     }
   }, [status, session, router]);
+
+  // Fetch the current page (again when the page or search changes)
+  useEffect(() => {
+    if (allowed) fetchUsers(page, query);
+  }, [allowed, page, query]);
 
   // ============================================
   // API FUNCTIONS
   // ============================================
 
   /**
-   * Fetches all users from the API
-   * Called on component mount and after role updates
+   * Fetches one page of users from the API
    */
-  const fetchUsers = async () => {
+  const fetchUsers = async (pageNumber: number, q: string) => {
     try {
-      const res = await fetch('/api/users');
+      const params = new URLSearchParams({ page: String(pageNumber) });
+      if (q) params.set('q', q);
+      const res = await fetch(`/api/users?${params}`);
       if (!res.ok) throw new Error('Failed to fetch users');
 
       const data = await res.json();
       setUsers(data.users);
+      setPagination(data.pagination);
     } catch (error) {
       console.error('Error fetching users:', error);
       toast.error('Failed to load users');
@@ -238,6 +249,27 @@ export default function UsersPage() {
             <CleanupPhotosButton />
           </div>
         )}
+        <form
+          className="mt-4 flex max-w-md gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setQuery(search.trim());
+          }}
+        >
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            maxLength={100}
+            placeholder={isAdmin ? 'Search by name or email' : 'Search by name'}
+            aria-label="Search users"
+            className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+          />
+          <button type="submit" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+            Search
+          </button>
+        </form>
       </div>
 
       {/* ==========================================
@@ -255,9 +287,11 @@ export default function UsersPage() {
                 <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                   User
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Email
-                </th>
+                {isAdmin && (
+                  <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Email
+                  </th>
+                )}
                 <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                   Role
                 </th>
@@ -304,7 +338,7 @@ export default function UsersPage() {
                       {/* Name */}
                       <div className="ml-4">
                         <div className="text-sm font-medium">{user.name}</div>
-                        {!user.emailVerifiedAt && (
+                        {isAdmin && !user.emailVerifiedAt && (
                           <span className="mt-0.5 inline-flex rounded-full bg-amber-100 px-2 text-xs font-semibold leading-5 text-amber-800">
                             Unverified
                           </span>
@@ -313,10 +347,12 @@ export default function UsersPage() {
                     </div>
                   </td>
 
-                  {/* EMAIL COLUMN */}
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-muted-foreground">{user.email}</div>
-                  </td>
+                  {/* EMAIL COLUMN (admins only) */}
+                  {isAdmin && (
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div className="text-sm text-muted-foreground">{user.email}</div>
+                    </td>
+                  )}
 
                   {/* ROLE COLUMN - Color-coded badge */}
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -382,12 +418,35 @@ export default function UsersPage() {
       {/* ==========================================
           FOOTER - User count summary
           ========================================== */}
-      <div className="mt-4 md:mt-6 text-sm text-muted-foreground px-2 md:px-0">
-        <p>Total users: {users.length}</p>
+      <div className="mt-4 md:mt-6 flex flex-wrap items-center gap-3 text-sm text-muted-foreground px-2 md:px-0">
+        <p>{query ? `Matching users: ${pagination?.total ?? 0}` : `Total users: ${pagination?.total ?? 0}`}</p>
+        {pagination && pagination.totalPages > 1 && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => p - 1)}
+              disabled={page <= 1}
+              className="rounded-md border px-3 py-1 hover:bg-muted disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <span>
+              Page {pagination.page} of {pagination.totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => p + 1)}
+              disabled={page >= pagination.totalPages}
+              className="rounded-md border px-3 py-1 hover:bg-muted disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Delete a user (admin only): confirm by typing their email */}
-      {deleting && (
+      {deleting && deleting.email && (
         <ConfirmDeleteDialog
           open
           onOpenChange={(o) => !o && setDeleting(null)}
@@ -411,8 +470,8 @@ export default function UsersPage() {
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Could not delete the user');
             toast.success(`${deleting.name} was deleted`);
-            setUsers((us) => us.filter((u) => u.id !== deleting.id));
             setDeleting(null);
+            fetchUsers(page, query);
           }}
         />
       )}
