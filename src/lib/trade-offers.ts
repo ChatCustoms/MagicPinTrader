@@ -15,7 +15,7 @@
 // (quantity, notes, price paid) and no emails are ever shown.
 
 import { z } from 'zod';
-import type { Prisma, TradeOfferSide } from '@prisma/client';
+import type { Prisma, TradeOfferSide, TradeOfferStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 export class OfferError extends Error {
@@ -52,6 +52,21 @@ export type OfferAction = z.infer<typeof offerActionSchema>['action'];
 export const messageSchema = z.object({ body: z.string().trim().min(1, 'Write a message').max(1000) });
 
 type Tx = Prisma.TransactionClient;
+
+// Concurrency: two actions can arrive at once (both traders, two tabs, a
+// cancel racing a confirmation). Every write below is conditional on the
+// state it was checked against, and quantities change with atomic
+// increments/decrements, so the later action finds the row changed and
+// fails cleanly (409, transaction rolled back) instead of acting on a stale
+// read. See tests/trade-offers.test.ts ("two actions at the same moment").
+const changedMeanwhile = () => new OfferError('This offer changed a moment ago. Reload to see where it stands.', 409);
+
+// Moves the offer to a new status only if it still has the status the
+// action was checked against
+async function moveOffer(tx: Tx, id: string, from: TradeOfferStatus, data: Prisma.TradeOfferUpdateManyMutationInput) {
+  const { count } = await tx.tradeOffer.updateMany({ where: { id, status: from }, data });
+  if (count !== 1) throw changedMeanwhile();
+}
 
 // Who hands over a pin on this side of the offer
 function giverOf(offer: { fromUserId: string; toUserId: string }, side: TradeOfferSide) {
@@ -138,7 +153,7 @@ export async function createOffer(me: string, input: CreateOfferInput) {
     }
 
     if (counterOf) {
-      await tx.tradeOffer.update({ where: { id: counterOf.id }, data: { status: 'COUNTERED', respondedAt: new Date() } });
+      await moveOffer(tx, counterOf.id, 'PENDING', { status: 'COUNTERED', respondedAt: new Date() });
     }
 
     const offer = await tx.tradeOffer.create({
@@ -160,6 +175,21 @@ export async function createOffer(me: string, input: CreateOfferInput) {
   });
 }
 
+// One more copy for the receiver (up to MAX_QUANTITY), created if they had
+// none. Atomic: a copy arriving from another trade at the same moment is
+// added to, not overwritten.
+async function addCopy(tx: Tx, userId: string, pinId: string, now: Date) {
+  const where = { userId, pinId, kind: 'OWNED' as const, quantity: { lt: MAX_QUANTITY } };
+  const data = { quantity: { increment: 1 } };
+  if ((await tx.collectionItem.updateMany({ where, data })).count === 1) return;
+  const created = await tx.collectionItem.createMany({
+    data: [{ userId, pinId, kind: 'OWNED', quantity: 1, source: 'Trade', acquiredAt: now }],
+    skipDuplicates: true,
+  });
+  // Already there: either at the maximum, or created by another trade just now
+  if (created.count === 0) await tx.collectionItem.updateMany({ where, data });
+}
+
 // Moves every pin in the offer from giver to receiver. Fails (and changes
 // nothing) if a giver no longer owns a pin. Returns photo URLs of copies
 // that were removed, for Cloudinary cleanup.
@@ -172,34 +202,32 @@ async function completeTrade(
   for (const item of offer.items) {
     const giver = giverOf(offer, item.side);
     const receiver = giver === offer.fromUserId ? offer.toUserId : offer.fromUserId;
+    const gone = () =>
+      new OfferError(`"${item.pin.title}" is no longer in the giver's collection, so the trade can't be completed. Cancel the offer or make a new one.`, 409);
 
+    // Take one copy from the giver. Both steps check the quantity as it is
+    // now (not as read earlier), so two trades completing at once can never
+    // hand out more copies than exist.
     const copy = await tx.collectionItem.findUnique({
       where: { userId_pinId_kind: { userId: giver, pinId: item.pinId, kind: 'OWNED' } },
-      select: { id: true, quantity: true, photoUrl: true },
+      select: { id: true, photoUrl: true },
     });
-    if (!copy || copy.quantity < 1) {
-      throw new OfferError(`"${item.pin.title}" is no longer in the giver's collection, so the trade can't be completed. Cancel the offer or make a new one.`, 409);
-    }
-    if (copy.quantity > 1) {
-      await tx.collectionItem.update({ where: { id: copy.id }, data: { quantity: copy.quantity - 1 } });
+    if (!copy) throw gone();
+    const spare = await tx.collectionItem.updateMany({
+      where: { id: copy.id, quantity: { gte: 2 } },
+      data: { quantity: { decrement: 1 } },
+    });
+    if (spare.count === 1) {
       // The listing was for this copy: mark it traded (they can list again)
       await tx.tradeListing.updateMany({ where: { collectionItemId: copy.id, status: { in: ['LISTED', 'PENDING'] } }, data: { status: 'TRADED' } });
     } else {
+      // Their last copy: the item and its listings go
+      const last = await tx.collectionItem.deleteMany({ where: { id: copy.id, quantity: 1 } });
+      if (last.count !== 1) throw gone();
       removedPhotos.push(copy.photoUrl);
-      await tx.collectionItem.delete({ where: { id: copy.id } }); // its listings go with it
     }
 
-    const theirs = await tx.collectionItem.findUnique({
-      where: { userId_pinId_kind: { userId: receiver, pinId: item.pinId, kind: 'OWNED' } },
-      select: { id: true, quantity: true },
-    });
-    if (theirs) {
-      await tx.collectionItem.update({ where: { id: theirs.id }, data: { quantity: Math.min(MAX_QUANTITY, theirs.quantity + 1) } });
-    } else {
-      await tx.collectionItem.create({
-        data: { userId: receiver, pinId: item.pinId, kind: 'OWNED', quantity: 1, source: 'Trade', acquiredAt: now },
-      });
-    }
+    await addCopy(tx, receiver, item.pinId, now);
     // A wish fulfilled
     await tx.collectionItem.deleteMany({ where: { userId: receiver, pinId: item.pinId, kind: 'WISHLIST' } });
   }
@@ -216,8 +244,6 @@ export async function actOnOffer(me: string, offerId: string, action: OfferActio
           fromUserId: true,
           toUserId: true,
           status: true,
-          fromConfirmedAt: true,
-          toConfirmedAt: true,
           items: { select: { side: true, pinId: true, pin: { select: { title: true } } } },
         },
       });
@@ -239,28 +265,41 @@ export async function actOnOffer(me: string, offerId: string, action: OfferActio
             throw new OfferError(`"${missing[0].pin.title}" is no longer in ${userId === me ? 'your' : 'their'} collection, so this offer can't be accepted.`, 409);
           }
         }
-        await tx.tradeOffer.update({ where: { id: offer.id }, data: { status: 'ACCEPTED', respondedAt: now } });
+        await moveOffer(tx, offer.id, 'PENDING', { status: 'ACCEPTED', respondedAt: now });
       } else if (action === 'DECLINE') {
         if (isSender || offer.status !== 'PENDING') throw new OfferError('This offer can no longer be declined');
-        await tx.tradeOffer.update({ where: { id: offer.id }, data: { status: 'DECLINED', respondedAt: now } });
+        await moveOffer(tx, offer.id, 'PENDING', { status: 'DECLINED', respondedAt: now });
       } else if (action === 'CANCEL') {
         const ok = (offer.status === 'PENDING' && isSender) || offer.status === 'ACCEPTED';
         if (!ok) throw new OfferError('This offer can no longer be cancelled');
-        await tx.tradeOffer.update({ where: { id: offer.id }, data: { status: 'CANCELLED' } });
+        await moveOffer(tx, offer.id, offer.status, { status: 'CANCELLED' });
       } else {
         // CONFIRM: "the swap really happened"
         if (offer.status !== 'ACCEPTED') throw new OfferError('Only an accepted offer can be marked as traded');
-        const fromConfirmedAt = isSender ? offer.fromConfirmedAt ?? now : offer.fromConfirmedAt;
-        const toConfirmedAt = isSender ? offer.toConfirmedAt : offer.toConfirmedAt ?? now;
-        if (fromConfirmedAt && toConfirmedAt) {
-          removedPhotos = await completeTrade(tx, offer);
-          await tx.tradeOffer.update({
+        // Record only this trader's own confirmation, and only once
+        const mine = isSender ? ('fromConfirmedAt' as const) : ('toConfirmedAt' as const);
+        const { count } = await tx.tradeOffer.updateMany({
+          where: { id: offer.id, status: 'ACCEPTED', [mine]: null },
+          data: { [mine]: now },
+        });
+        if (count === 0) {
+          // Already confirmed (sent twice, or from another tab): nothing more
+          // to do. Anything else means the offer changed meanwhile.
+          const current = await tx.tradeOffer.findUnique({
             where: { id: offer.id },
-            data: { fromConfirmedAt, toConfirmedAt, status: 'COMPLETED', completedAt: now },
+            select: { status: true, fromConfirmedAt: true, toConfirmedAt: true },
           });
-        } else {
-          await tx.tradeOffer.update({ where: { id: offer.id }, data: { fromConfirmedAt, toConfirmedAt } });
+          const already = current && (current.status === 'COMPLETED' || (current.status === 'ACCEPTED' && current[mine]));
+          if (!already) throw changedMeanwhile();
+          return { removedPhotos };
         }
+        // Complete once both have confirmed. Only the one action that moves
+        // the offer to COMPLETED moves the pins.
+        const completing = await tx.tradeOffer.updateMany({
+          where: { id: offer.id, status: 'ACCEPTED', fromConfirmedAt: { not: null }, toConfirmedAt: { not: null } },
+          data: { status: 'COMPLETED', completedAt: now },
+        });
+        if (completing.count === 1) removedPhotos = await completeTrade(tx, offer);
       }
 
       await syncListingStatuses(tx, offer.fromUserId, pinsOf(offer.fromUserId));
