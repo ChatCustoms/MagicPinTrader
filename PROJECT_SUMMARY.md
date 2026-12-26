@@ -1,6 +1,6 @@
 # Magic Pin Trader: Project Summary
 
-Last updated: 25 December 2026. Setup, architecture and the feature list are in the [README](README.md).
+Last updated: 26 December 2026. Setup, architecture and the feature list are in the [README](README.md).
 
 ## Goal
 
@@ -16,7 +16,7 @@ At a Disney park, on an iPhone or Samsung phone, photograph a pin and find out w
 
 ## Current state
 
-Working and deployed (Vercel and Render, both from `main`):
+Working and deployed on Vercel from `main` (the only production host; a former Render deployment is suspended, see the README's Deployment section):
 
 - **Accounts:** registration with email confirmation, sign in, password reset by email, roles (user, moderator, admin).
 - **Data model split:** `Pin` is the shared catalog entry; `CollectionItem` is one user's copy or wishlist entry. This fixed the earlier privacy problems that came from mixing the two.

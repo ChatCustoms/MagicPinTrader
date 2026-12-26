@@ -1,7 +1,7 @@
 // The public pin list (home page, no sign-in) and the signed-in pin search
 // are bounded: capped page sizes, a 400 for bad numbers, no merged-away
 // pins, and rate limits.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { NextRequest } from 'next/server';
 import { GET as publicPins } from '@/app/api/pins/public/route';
@@ -59,12 +59,23 @@ describe('pin list and search bounds', async () => {
       expect(ids).not.toContain(merged.id);
     });
 
-    it('is rate-limited per IP', async () => {
-      const ip = `203.0.113.${Math.floor(Math.random() * 250) + 1}-${t}`;
-      for (let i = 0; i < 300; i++) await rateLimit('public-pins-ip', ip, 300, 10 * 60);
-      const res = await publicPins(new NextRequest(new URL('/api/pins/public', 'http://localhost'), { headers: { 'x-real-ip': ip } }));
+    it('is rate-limited per client address (on Vercel), and forged headers pick no other address', async () => {
+      vi.stubEnv('VERCEL', '1');
+      const hex = () => Math.floor(Math.random() * 0xffff).toString(16);
+      const blocked = `2001:db8::${hex()}:${hex()}`;
+      const other = `2001:db8::${hex()}:${hex()}`;
+      const get = (headers: Record<string, string>) =>
+        publicPins(new NextRequest(new URL('/api/pins/public', 'http://localhost'), { headers }));
+      for (let i = 0; i < 300; i++) await rateLimit('public-pins-ip', blocked, 300, 10 * 60);
+
+      const res = await get({ 'x-forwarded-for': blocked });
       expect(res.status).toBe(429);
       expect(res.headers.get('Retry-After')).toBeTruthy();
+      // x-real-ip can't move the request to another address
+      expect((await get({ 'x-forwarded-for': blocked, 'x-real-ip': other })).status).toBe(429);
+      // A different client address is counted separately
+      expect((await get({ 'x-forwarded-for': other })).status).toBe(200);
+      vi.unstubAllEnvs();
     });
   });
 
@@ -97,11 +108,17 @@ describe('pin list and search bounds', async () => {
       expect(res.body.suggestions).toHaveLength(0);
     });
 
-    it('is rate-limited per user', async () => {
+    it('is rate-limited per user, whatever forwarding headers are sent', async () => {
       const user = await makeUser();
       for (let i = 0; i < 600; i++) await rateLimit('pin-search-user', user.id, 600, 60 * 60);
       signInAs(user);
       expect((await search('')).status).toBe(429);
+      vi.stubEnv('VERCEL', '1');
+      const spoofed = new NextRequest(new URL(`/api/pins/search?q=${t}`, 'http://localhost'), {
+        headers: { 'x-forwarded-for': '198.51.100.77', 'x-real-ip': '198.51.100.78' },
+      });
+      expect((await searchPins(spoofed)).status).toBe(429);
+      vi.unstubAllEnvs();
     });
   });
 });

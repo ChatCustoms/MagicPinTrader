@@ -1,4 +1,5 @@
 import { createHmac } from 'crypto';
+import { isIP } from 'net';
 import { NextResponse } from 'next/server';
 import { prisma } from './prisma';
 
@@ -48,14 +49,42 @@ export async function rateLimit(
   }
 }
 
-// Vercel sets these headers itself, overwriting anything the client sends.
-// Locally there is no proxy, so every request shares the 'unknown' key.
+// The client's IP address, for per-IP rate limits.
+//
+// Production runs only on Vercel. Vercel's edge sets X-Forwarded-For to the
+// address of the client that connected and does not pass on a value sent
+// with the request: "we currently overwrite the X-Forwarded-For header and
+// do not forward external IPs. This restriction is in place to prevent IP
+// spoofing" (https://vercel.com/docs/headers/request-headers). So:
+//   - The header is trusted only when the app runs on Vercel (VERCEL=1, a
+//     system environment variable Vercel sets at build and runtime), and
+//     only if it holds exactly one valid IP address. A list, or anything
+//     that isn't an IP, means it didn't come from Vercel as documented.
+//   - x-real-ip and every other forwarding header are ignored.
+//   - Anywhere else (local development, tests, the suspended Render
+//     service if it were ever resumed) forwarding headers are whatever the
+//     client sent, so they are ignored too.
+// When no trusted address is available, every such request shares one
+// bucket ('unknown'): the limit still applies, and nobody can pick their
+// own address to get a fresh one. Limits on emails and user ids don't use
+// this and are unaffected.
+export const UNKNOWN_CLIENT = 'unknown';
+
+let warnedNotOnVercel = false;
+
 export function getClientIp(headers: Headers): string {
-  return (
-    headers.get('x-real-ip') ||
-    headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'unknown'
-  );
+  if (process.env.VERCEL !== '1') {
+    // Expected locally; in a production deployment it would mean per-IP
+    // limits are shared by everyone, so say so once in the logs
+    if (process.env.NODE_ENV === 'production' && !warnedNotOnVercel) {
+      warnedNotOnVercel = true;
+      console.warn('[RATE LIMIT] Not running on Vercel: per-IP limits use one shared bucket');
+    }
+    return UNKNOWN_CLIENT;
+  }
+  const forwarded = headers.get('x-forwarded-for')?.trim();
+  if (!forwarded || forwarded.includes(',')) return UNKNOWN_CLIENT;
+  return isIP(forwarded) ? forwarded : UNKNOWN_CLIENT;
 }
 
 export function tooManyRequests(retryAfterSeconds: number) {

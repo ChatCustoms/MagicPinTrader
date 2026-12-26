@@ -2,7 +2,7 @@
 
 A Disney pin collection tracker. The main use case: at a Disney park, on a phone, photograph a pin and find out whether you already own it. Collections are private by default; pins live in one shared, moderated catalog, so a pin added by one collector can be matched by everyone.
 
-Live at [magicpintrader.com](https://www.magicpintrader.com).
+Live at [magicpintrader.com](https://magicpintrader.com).
 
 ## Features
 
@@ -28,7 +28,7 @@ Live at [magicpintrader.com](https://www.magicpintrader.com).
 | Photos | Cloudinary (direct signed uploads from the browser) |
 | Email | Resend |
 | Tests | Vitest |
-| Hosting | Vercel Hobby (with a daily cron) and Render, both deploying `main` |
+| Hosting | Vercel Hobby (with a daily cron), deploying `main`; see [Deployment](#deployment) |
 
 Everything runs on free tiers. Check a service's limits before adding load to it.
 
@@ -61,6 +61,12 @@ npx next start -H 0.0.0.0 -p 3004   # then open http://<your-computer's-LAN-IP>:
 ```
 
 After every new build, stop and restart `next start` and open a fresh browser tab on the phone; otherwise the phone may keep running the old code.
+
+### Deployment
+
+Production runs only on **Vercel**, at [https://magicpintrader.com](https://magicpintrader.com). Every push to GitHub `main` deploys it; nothing else needs to be deployed.
+
+A Render web service also used to deploy `main`. It was suspended in December 2026 (its database connection had stopped working) and is kept only in case it is ever needed for recovery. Don't resume it or deploy to it: the app's per-IP rate limits trust the client address only on Vercel (`getClientIp` in `src/lib/rate-limit.ts`), so on any other host every visitor would share one rate-limit bucket.
 
 ### Environment variables
 
@@ -108,7 +114,7 @@ The schema is in `prisma/schema.prisma`; migrations are in `prisma/migrations/`.
 - **Daily cron** (`src/app/api/cron/daily/route.ts`, scheduled in `vercel.json`): keeps the free Supabase project from pausing, removes expired rate-limit counters and links, and sends the opt-in matches digest.
 - **Logging** (`src/lib/log.ts`): use `logError(context, error)` in server code. It logs no request data, and for Prisma errors only the type and code (Prisma messages can contain query arguments).
 - **Security headers**, including a production Content-Security-Policy, are set in `next.config.ts`. A new external host (scripts, images, fetch targets) must be added there or the browser will block it.
-- **Render** installs production dependencies only, so anything imported by files in `tsconfig.json`'s `include` must be a regular dependency. Tests and the Vitest config are excluded there and type-checked with `tsconfig.test.json`.
+- **Type checking:** tests and the Vitest config are excluded from `tsconfig.json` and type-checked with `tsconfig.test.json`. (This, and build tools being regular dependencies, dates from the suspended Render deployment, which installed production dependencies only. Vercel doesn't need it, but it does no harm.)
 
 ## Roles and moderation
 
