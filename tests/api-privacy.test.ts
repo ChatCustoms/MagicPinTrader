@@ -15,7 +15,9 @@ import { GET as listListings } from '@/app/api/trade/route';
 import { GET as tradeMatches } from '@/app/api/trade/matches/route';
 import { GET as listCollection } from '@/app/api/collection/route';
 import { GET as setPins } from '@/app/api/lookup/sets/[id]/pins/route';
-import { GET as listSets, POST as createSet } from '@/app/api/lookup/sets/route';
+import * as lookupSetsRoute from '@/app/api/lookup/sets/route';
+
+const listSets = lookupSetsRoute.GET;
 import { GET as getSet } from '@/app/api/sets/[id]/route';
 import { publicPin } from '@/lib/pin-response';
 import { prisma } from '@/lib/prisma';
@@ -166,7 +168,7 @@ describe('set moderation details and contributor id', async () => {
 
   const setKeys = ['moderationNotes', 'moderatedById', 'moderatedAt', 'createdById'];
 
-  it('other users don\'t get them: set page, set list, or "create" with a taken name', async () => {
+  it('other users don\'t get them: set page or set list', async () => {
     signInAs(other);
     const page = await (await getSet(request('/x'), params(set.id))).json();
     for (const k of setKeys) expect(page).not.toHaveProperty(k);
@@ -176,13 +178,11 @@ describe('set moderation details and contributor id', async () => {
     const list = await (await listSets(request(`/api/lookup/sets?search=${encodeURIComponent(set.name)}`))).json();
     const listed = list.find((s: { id: string }) => s.id === set.id);
     for (const k of setKeys) expect(listed).not.toHaveProperty(k);
+  });
 
-    // Creating a set with a published set's name returns that set
-    const res = await createSet(request('/api/lookup/sets', { method: 'POST', body: { name: set.name } }));
-    const existing = await res.json();
-    expect(existing.id).toBe(set.id);
-    for (const k of setKeys) expect(existing).not.toHaveProperty(k);
-    expect(JSON.stringify(existing)).not.toContain(note);
+  it('the old "create a set" route is gone (sets are created through /api/sets)', () => {
+    // Next.js answers a method the route doesn't export with 405 Method Not Allowed
+    expect(Object.keys(lookupSetsRoute)).toEqual(['GET']);
   });
 
   it('the contributor and staff still get them', async () => {

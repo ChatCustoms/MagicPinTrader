@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { createSetSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
-import { isStaff, visiblePinsWhere } from '@/lib/pin-access';
+import { visiblePinsWhere } from '@/lib/pin-access';
 import { setFor, visibleSetsWhere } from '@/lib/set-access';
+
+// Sets are created through POST /api/sets (Community Sets). This route only
+// lists them; other methods get 405 Method Not Allowed.
 
 // GET /api/lookup/sets
 // The sets this viewer may see (approved ones, plus their own submissions;
@@ -73,60 +74,6 @@ export async function GET(req: NextRequest) {
     );
   } catch (error) {
     logError('Error fetching sets', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
-  }
-}
-
-// POST /api/lookup/sets
-export async function POST(req: NextRequest) {
-  try {
-    const session = await auth();
-    if (!session?.user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const body = await req.json();
-    const validated = createSetSchema.safeParse(body);
-
-    if (!validated.success) {
-      return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
-        { status: 400 }
-      );
-    }
-
-    // An approved set with this name already exists: use it (names of
-    // approved sets are unique, ignoring case)
-    const existing = await prisma.set.findFirst({
-      where: { status: 'APPROVED', name: { equals: validated.data.name, mode: 'insensitive' } },
-    });
-
-    if (existing) {
-      // Someone else's published set, most likely: no moderation details
-      return NextResponse.json(setFor(existing, session.user));
-    }
-
-    // Sets from staff are approved straight away; anyone else's wait for
-    // moderation and stay visible only to them and staff until then
-    const staff = isStaff(session.user);
-    const set = await prisma.set.create({
-      data: {
-        ...validated.data,
-        createdById: session.user.id,
-        status: staff ? 'APPROVED' : 'PENDING',
-        ...(staff && { moderatedById: session.user.id, moderatedAt: new Date() }),
-      },
-    });
-
-    return NextResponse.json(set, { status: 201 });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return NextResponse.json({ error: 'A set with this name already exists' }, { status: 409 });
-    }
-    logError('Error creating set', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

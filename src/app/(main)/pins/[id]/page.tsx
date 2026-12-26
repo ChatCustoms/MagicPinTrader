@@ -2,6 +2,7 @@
 
 import { use, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -25,6 +26,7 @@ interface PinDetailProps {
 export default function PinDetailPage({ params }: PinDetailProps) {
   const { id } = use(params);
   const router = useRouter();
+  const { data: session } = useSession();
   // ?fingerprint=1: just created with photos, so prepare them for matching now
   const autoFingerprint = useSearchParams()?.get('fingerprint') === '1';
   const [pin, setPin] = useState<any>(null);
@@ -118,8 +120,17 @@ export default function PinDetailPage({ params }: PinDetailProps) {
     try {
       const res = await fetch('/api/lookup/sets');
       if (!res.ok) throw new Error('Failed to fetch sets');
-      const sets = await res.json();
-      setAvailableSets(sets);
+      const sets: { status: string; createdById?: string | null }[] = await res.json();
+      // Staff may add pins to any set; anyone else only to their own set
+      // while it is pending or needs revision (published sets change
+      // through a suggested change on the set's page)
+      setAvailableSets(
+        pin?.isStaff
+          ? sets
+          : sets.filter(
+              (s) => s.createdById === session?.user?.id && (s.status === 'PENDING' || s.status === 'NEEDS_REVISION')
+            )
+      );
     } catch (error) {
       toast.error('Failed to load sets');
     }
@@ -143,8 +154,10 @@ export default function PinDetailPage({ params }: PinDetailProps) {
       );
 
       const results = await Promise.all(promises);
-      if (results.some((r) => !r.ok)) {
-        throw new Error('Failed to add pin to sets');
+      const failed = results.find((r) => !r.ok);
+      if (failed) {
+        const data = await failed.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to add pin to sets');
       }
 
       toast.success(`Pin added to ${selectedSets.size} set(s) successfully`);
@@ -154,7 +167,9 @@ export default function PinDetailPage({ params }: PinDetailProps) {
       // Refresh pin data to show updated sets
       await loadPin();
     } catch (error) {
-      toast.error('Failed to add pin to sets');
+      toast.error(error instanceof Error ? error.message : 'Failed to add pin to sets');
+      // Some sets may have been added before the failure
+      await loadPin();
     } finally {
       setAddingToSets(false);
     }
@@ -232,7 +247,14 @@ export default function PinDetailPage({ params }: PinDetailProps) {
                   {availableSets.length === 0 ? (
                     <div className="text-center py-8 text-muted-foreground">
                       <Layers className="mx-auto h-12 w-12 mb-2 opacity-50" />
-                      <p>No sets available. Create a set first.</p>
+                      {pin.isStaff ? (
+                        <p>No sets available. Create a set first.</p>
+                      ) : (
+                        <p>
+                          You have no sets waiting for review. To add this pin to a published set, open the set and
+                          suggest a change.
+                        </p>
+                      )}
                     </div>
                   ) : (
                     availableSets

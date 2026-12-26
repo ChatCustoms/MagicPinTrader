@@ -1,6 +1,6 @@
 // Who sees which sets, and independent progress per user
 import { describe, expect, it } from 'vitest';
-import { GET as listSets, POST as createSet } from '@/app/api/lookup/sets/route';
+import { GET as listSets } from '@/app/api/lookup/sets/route';
 import { DELETE as removeSetPins, GET as setPins, POST as addSetPins } from '@/app/api/lookup/sets/[id]/pins/route';
 import { prisma } from '@/lib/prisma';
 import { give, makePin, makeSet, makeUser, params, request, signInAs } from './helpers';
@@ -58,43 +58,6 @@ describe('set visibility', async () => {
     signInAs(other);
     expect((await addSetPins(request('/x', { method: 'POST', body: { pinIds: [pin.id] } }), params(pending.id))).status).toBe(404);
     expect((await removeSetPins(request('/x', { method: 'DELETE', body: { pinIds: [pin.id] } }), params(pending.id))).status).toBe(404);
-  });
-});
-
-describe('creating sets', async () => {
-  const user = await makeUser();
-  const staff = await makeUser('ADMIN');
-
-  it('submits a user\'s set as pending, ignoring any status or contributor they send', async () => {
-    signInAs(user);
-    const res = await createSet(request('/api/lookup/sets', {
-      method: 'POST',
-      body: { name: `Mine ${Date.now()}`, status: 'APPROVED', createdById: staff.id },
-    }));
-    expect(res.status).toBe(201);
-    const set = await res.json();
-    expect(set.status).toBe('PENDING');
-    expect(set.createdById).toBe(user.id);
-  });
-
-  it('approves sets created by staff', async () => {
-    signInAs(staff);
-    const res = await createSet(request('/api/lookup/sets', { method: 'POST', body: { name: `Staff ${Date.now()}` } }));
-    expect((await res.json()).status).toBe('APPROVED');
-  });
-
-  it('returns the approved set when the name is taken, ignoring case', async () => {
-    const existing = await makeSet({ name: 'Already Approved Set' });
-    signInAs(user);
-    const res = await createSet(request('/api/lookup/sets', { method: 'POST', body: { name: 'already approved SET' } }));
-    expect((await res.json()).id).toBe(existing.id);
-  });
-
-  it('refuses a second pending set with the same name from the same person', async () => {
-    signInAs(user);
-    const body = { name: `Twice ${Date.now()}` };
-    expect((await createSet(request('/api/lookup/sets', { method: 'POST', body }))).status).toBe(201);
-    expect((await createSet(request('/api/lookup/sets', { method: 'POST', body }))).status).toBe(409);
   });
 });
 

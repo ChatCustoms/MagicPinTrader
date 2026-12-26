@@ -68,14 +68,47 @@ describe('putting a pin into sets by id', async () => {
     expect(await prisma.pin.count({ where: { createdById: user.id } })).toBe(before);
   });
 
-  it('adds the new pin at the end of sets the user can see', async () => {
+  it('adds the new pin at the end of the user\'s own pending set', async () => {
     signInAs(user);
-    const res = await create([mine.id, published.id]);
+    const res = await create([mine.id]);
     expect(res.status).toBe(201);
     const { id } = (await res.json()).pin;
     expect(id).toBeTruthy();
     const links = await prisma.pinOnSet.findMany({ where: { pinId: id } });
-    expect(links.map((l) => [l.setId, l.position]).sort()).toEqual([[mine.id, 2], [published.id, 2]].sort());
+    expect(links.map((l) => [l.setId, l.position])).toEqual([[mine.id, 2]]);
+  });
+
+  it('refuses a published set for a user, creating nothing', async () => {
+    signInAs(user);
+    const before = await prisma.pin.count({ where: { createdById: user.id } });
+    const res = await create([mine.id, published.id]);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/published/);
+    expect(await prisma.pin.count({ where: { createdById: user.id } })).toBe(before);
+  });
+
+  it('lets staff put a new pin into a published set', async () => {
+    const staff = await makeUser('MODERATOR');
+    signInAs(staff);
+    const res = await create([published.id]);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()).pin;
+    expect(await prisma.pinOnSet.count({ where: { pinId: id, setId: published.id } })).toBe(1);
+  });
+
+  it('editing a pin can\'t add it to a published set, but keeps a link it already has', async () => {
+    const pin = await makePin(user.id, 'PENDING');
+    signInAs(user);
+    const res = await editPin(request('/x', { method: 'PATCH', body: { setIds: [mine.id, published.id] } }), params(pin.id));
+    expect(res.status).toBe(403);
+    expect(await prisma.pinOnSet.count({ where: { pinId: pin.id } })).toBe(0);
+
+    // A link made before the rule stays, wherever it was
+    await prisma.pinOnSet.create({ data: { pinId: pin.id, setId: published.id, position: 9 } });
+    expect((await editPin(request('/x', { method: 'PATCH', body: { setIds: [published.id, mine.id] } }), params(pin.id))).status).toBe(200);
+    const links = await prisma.pinOnSet.findMany({ where: { pinId: pin.id } });
+    expect(links.map((l) => l.setId).sort()).toEqual([published.id, mine.id].sort());
+    expect(links.find((l) => l.setId === published.id)?.position).toBe(9);
   });
 
   it('editing a pin\'s sets leaves sets the editor can\'t see alone', async () => {

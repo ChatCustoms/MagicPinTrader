@@ -93,12 +93,6 @@ export const bulkAddToCollectionSchema = z.object({
 export const updateCollectionItemSchema = itemFields.partial();
 
 // Lookup schemas
-export const createSetSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  year: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
-  notes: z.string().optional().nullable(),
-});
-
 // A set submitted from the set form: the whole definition at once. Pins are
 // in the order given; the cover must be one of them.
 export const MAX_SET_PINS = 300;
@@ -200,7 +194,6 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type CreatePinInput = z.infer<typeof createPinSchema>;
 export type UpdatePinInput = z.infer<typeof updatePinSchema>;
-export type CreateSetInput = z.infer<typeof createSetSchema>;
 export type CreateLabelInput = z.infer<typeof createLabelSchema>;
 export type CreateTradeListingInput = z.infer<typeof createTradeListingSchema>;
 export type UpdateTradeListingInput = z.infer<typeof updateTradeListingSchema>;

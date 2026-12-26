@@ -15,12 +15,13 @@ import { z } from 'zod';
 import { logError } from '@/lib/log';
 import { pinFor } from '@/lib/pin-response';
 import { canEditPin, visiblePinsWhere } from '@/lib/pin-access';
-import { canSeeSet } from '@/lib/set-access';
+import { addPinsRefusal, canAddPinsToSet, canSeeSet } from '@/lib/set-access';
 import { describe, recordChange, snapshotOf, type SetSnapshot } from '@/lib/set-history';
 import { isStaff, type Viewer } from '@/lib/pin-access';
+import { MAX_SET_PINS } from '@/lib/validations';
 
-// A moderator's change to a set's pins goes into its history. (A submitter
-// adding their own pending pin isn't logged: the pin isn't public yet.)
+// A moderator's change to a set's pins goes into its history. (A contributor
+// changing their own unpublished set isn't logged: it isn't public yet.)
 async function logStaffChange(setId: string, before: SetSnapshot | null, viewer: Viewer) {
   if (!before || !isStaff(viewer)) return;
   const after = await snapshotOf(setId);
@@ -30,6 +31,11 @@ async function logStaffChange(setId: string, before: SetSnapshot | null, viewer:
 
 const managePinsSchema = z.object({
   pinIds: z.array(z.string()).min(1, 'At least one pin ID is required'),
+});
+
+// Adding: at most a whole set's worth of pins at once
+const addPinsSchema = z.object({
+  pinIds: z.array(z.string()).min(1, 'At least one pin ID is required').max(MAX_SET_PINS, `At most ${MAX_SET_PINS} pins at once`),
 });
 
 // GET /api/lookup/sets/[id]/pins - Get all pins in a set
@@ -111,11 +117,11 @@ export async function POST(
 
     const { id } = await params;
     const body = await req.json();
-    const validated = managePinsSchema.safeParse(body);
+    const validated = addPinsSchema.safeParse(body);
 
     if (!validated.success) {
       return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
+        { error: validated.error.issues[0]?.message ?? 'Validation failed', details: validated.error.issues },
         { status: 400 }
       );
     }
@@ -129,6 +135,10 @@ export async function POST(
 
     if (!set || !canSeeSet(set, session.user)) {
       return NextResponse.json({ error: 'Set not found' }, { status: 404 });
+    }
+    // Non-staff: only their own set while it is pending or needs revision
+    if (!canAddPinsToSet(set, session.user)) {
+      return NextResponse.json({ error: addPinsRefusal(set) }, { status: 403 });
     }
 
     // Verify all pins exist

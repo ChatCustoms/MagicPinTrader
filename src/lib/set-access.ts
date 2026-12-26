@@ -30,6 +30,21 @@ export function canEditSet(set: CatalogSet, viewer: Viewer): boolean {
   return set.createdById === viewer.id && (set.status === 'PENDING' || set.status === 'NEEDS_REVISION');
 }
 
+// Putting pins into a set changes the set, so non-staff may do it only in a
+// set they may edit: their own pending or needs-revision set. A published
+// set changes through a correction (/api/sets/[id]/corrections). Staff may
+// add pins to any set they can see. Taking a pin out is not covered here.
+export function canAddPinsToSet(set: CatalogSet, viewer: Viewer): boolean {
+  return isStaff(viewer) || canEditSet(set, viewer);
+}
+
+// Why canAddPinsToSet said no, for the person asking
+export function addPinsRefusal(set: CatalogSet): string {
+  return set.status === 'APPROVED'
+    ? 'This set is published, so only moderators can add pins to it. Open the set and suggest a change instead.'
+    : 'This set can no longer be changed.';
+}
+
 // Moderation details are for the contributor and staff only
 export function canSeeModeration(set: CatalogSet, viewer: Viewer): boolean {
   return isStaff(viewer) || (set.createdById !== null && set.createdById === viewer.id);
