@@ -27,16 +27,21 @@ const PER_PERSON_DAILY_CAP = 20;
 type Recipient = { id: string; email: string; emailAlerts: boolean; emailVerifiedAt: Date | null };
 const recipientSelect = { id: true, email: true, emailAlerts: true, emailVerifiedAt: true } as const;
 
-async function withinCaps(userId: string) {
-  if (!(await rateLimit('alert-to', userId, PER_PERSON_DAILY_CAP, DAY)).ok) return false;
-  return (await rateLimit('alert-all', 'site', SITE_DAILY_CAP, DAY)).ok;
+type EmailParts = Parameters<typeof sendTradeEmail> extends [string, ...infer R] ? R : never;
+// What happened to one email: sent, not sent (unconfirmed address or email
+// switched off for this deployment), or held back by a daily cap
+type Delivery = 'sent' | 'not-sent' | 'person-cap' | 'site-cap';
+
+async function attemptDelivery(to: Recipient, ...email: EmailParts): Promise<Delivery> {
+  if (!to.emailVerifiedAt || !process.env.RESEND_API_KEY) return 'not-sent';
+  if (!(await rateLimit('alert-to', to.id, PER_PERSON_DAILY_CAP, DAY)).ok) return 'person-cap';
+  if (!(await rateLimit('alert-all', 'site', SITE_DAILY_CAP, DAY)).ok) return 'site-cap';
+  await sendTradeEmail(to.email, ...email);
+  return 'sent';
 }
 
-async function deliver(to: Recipient, ...email: Parameters<typeof sendTradeEmail> extends [string, ...infer R] ? R : never) {
-  if (!to.emailVerifiedAt || !process.env.RESEND_API_KEY) return false;
-  if (!(await withinCaps(to.id))) return false;
-  await sendTradeEmail(to.email, ...email);
-  return true;
+async function deliver(to: Recipient, ...email: EmailParts) {
+  return (await attemptDelivery(to, ...email)) === 'sent';
 }
 
 const name = (n: string | null) => n?.trim() || 'A trader';
@@ -128,17 +133,37 @@ export async function alertNewMessage(offerId: string, senderId: string) {
 
 // Daily: for each opted-in trader, listings posted since their last email
 // of pins on their wishlist. Returns how many emails were sent.
-export async function sendMatchDigests(): Promise<number> {
+//
+// Order: whoever has waited longest since their last digest goes first
+// (never-sent first, then by id), so anyone not reached in one run, past
+// the per-run limit or the site cap, is first in line the next day.
+//
+// Overlapping runs (Vercel may deliver the same cron run twice, or start
+// one while another is running): each user's digest is claimed with a
+// conditional write before the email goes out, so only one run emails a
+// given user for a given window. If the email is held back by a cap or
+// fails, the old start point is put back (only if no other run has moved
+// it since), so those listings go out next time. This avoids duplicates
+// but is not exactly-once: if the provider accepts an email and this run
+// then fails before it finishes, that is not detected, and if a run stops
+// between the claim and the send, that digest is skipped (the site still
+// shows the listings).
+export const MATCH_DIGEST_RUN_LIMIT = 500;
+
+export async function sendMatchDigests({ limit = MATCH_DIGEST_RUN_LIMIT }: { limit?: number } = {}): Promise<number> {
   let sent = 0;
   const now = new Date();
   const users = await prisma.user.findMany({
     where: { matchDigest: true, emailVerifiedAt: { not: null } },
     select: { ...recipientSelect, matchDigestSentAt: true },
-    take: 500,
+    orderBy: [{ matchDigestSentAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
+    take: limit,
   });
   for (const user of users) {
+    const previous = user.matchDigestSentAt;
+    let claimed: Date | null = null;
     try {
-      const since = user.matchDigestSentAt ?? new Date(now.getTime() - DAY * 1000);
+      const since = previous ?? new Date(now.getTime() - DAY * 1000);
       const listings = await prisma.tradeListing.findMany({
         where: {
           status: 'LISTED',
@@ -160,25 +185,51 @@ export async function sendMatchDigests(): Promise<number> {
       // the database rounds times to the millisecond, so a listing made as
       // this runs can be stamped a moment after `now`.)
       const nextSince = new Date(Math.max(now.getTime(), ...listings.map((l) => l.createdAt.getTime())));
-      if (listings.length > 0) {
-        const ok = await deliver(
-          user,
-          `${listings.length} new trade match${listings.length === 1 ? '' : 'es'}`,
-          'New pins from your wishlist are up for trade',
-          [
-            listings
-              .map((l) => `• “${escapeHtml(l.collectionItem.pin.title)}” listed by ${escapeHtml(name(l.collectionItem.user.name))}`)
-              .join('<br>'),
-          ],
-          { label: 'See your matches', url: `${appUrl()}/trade` }
-        );
-        if (!ok) continue; // over today's cap: try again tomorrow from the same point
+
+      // Claim this window: only if the start point is still the one read
+      // above and the digest is still on. Another run that got here first,
+      // or the user switching it off or on again, means skip.
+      const claim = await prisma.user.updateMany({
+        where: { id: user.id, matchDigest: true, matchDigestSentAt: previous },
+        data: { matchDigestSentAt: nextSince },
+      });
+      if (claim.count === 0 || listings.length === 0) continue;
+      claimed = nextSince;
+
+      const result = await attemptDelivery(
+        user,
+        `${listings.length} new trade match${listings.length === 1 ? '' : 'es'}`,
+        'New pins from your wishlist are up for trade',
+        [
+          listings
+            .map((l) => `• “${escapeHtml(l.collectionItem.pin.title)}” listed by ${escapeHtml(name(l.collectionItem.user.name))}`)
+            .join('<br>'),
+        ],
+        { label: 'See your matches', url: `${appUrl()}/trade` }
+      );
+      if (result === 'sent') {
         sent++;
+        continue;
       }
-      await prisma.user.update({ where: { id: user.id }, data: { matchDigestSentAt: nextSince } });
+      // Not sent: try again next time from the same point
+      await restoreDigestStart(user.id, claimed, previous);
+      // Every later email would be refused too, so stop here
+      if (result === 'site-cap') break;
     } catch (error) {
       logError('Match digest email failed', error);
+      if (claimed) {
+        await restoreDigestStart(user.id, claimed, previous).catch((e) => logError('Match digest restore failed', e));
+      }
     }
   }
   return sent;
+}
+
+// Puts back the start point this run claimed, unless another run has
+// moved it since
+async function restoreDigestStart(userId: string, claimed: Date, previous: Date | null) {
+  await prisma.user.updateMany({
+    where: { id: userId, matchDigestSentAt: claimed },
+    data: { matchDigestSentAt: previous },
+  });
 }
