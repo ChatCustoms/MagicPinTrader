@@ -69,9 +69,10 @@ export function MakeOfferDialog({ open, onOpenChange, toUser, preselectGet = [],
     queryKey: ['trade-listings', 'user', toUser.id],
     enabled: open,
     queryFn: async () => {
-      const res = await fetch(`/api/trade?status=LISTED&userId=${encodeURIComponent(toUser.id)}`);
+      // Their newest 100 active listings (one page); at most MAX are picked
+      const res = await fetch(`/api/trade?status=LISTED&userId=${encodeURIComponent(toUser.id)}&limit=100`);
       if (!res.ok) throw new Error('Failed to load their listings');
-      const rows: { pin: { id: string; title: string; photos?: { url: string }[] } }[] = await res.json();
+      const { listings: rows }: { listings: { pin: { id: string; title: string; photos?: { url: string }[] } }[] } = await res.json();
       return rows.map((r) => ({ id: r.pin.id, title: r.pin.title, photoUrl: r.pin.photos?.[0]?.url ?? null }));
     },
   });

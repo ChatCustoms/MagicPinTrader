@@ -100,11 +100,11 @@ describe('staff-only fields in ordinary responses', async () => {
 
   it('trade listings and trade matches: the same', async () => {
     signInAs(viewer);
-    const listings = await (await listListings(request(`/api/trade?userId=${lister.id}`))).json();
-    const mine = listings.find((l: { id: string }) => l.id === listing.id);
+    const body = await (await listListings(request(`/api/trade?userId=${lister.id}`))).json();
+    const mine = body.listings.find((l: { id: string }) => l.id === listing.id);
     expect(mine.pin.id).toBe(pin.id);
     expect(mine.user).toEqual(asTrader(lister));
-    expectClean(listings);
+    expectClean(body); // listings, cursor and counts
 
     const matches = await (await tradeMatches()).json();
     expect(matches.haveWhatYouWant.map((l: { id: string }) => l.id)).toContain(listing.id);

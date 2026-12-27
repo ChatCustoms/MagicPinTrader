@@ -12,17 +12,17 @@ export default function DashboardPage() {
   // Everything here is about MY collection (owned pins), not the whole catalog
   const { data: recentData, isLoading: pinsLoading } = useCollection({ kind: 'OWNED', limit: 6 });
   const { data: statsData } = useCollection({ kind: 'OWNED', limit: 100 }); // For stats calculation
-  const { data: tradeData } = useTradeListings({ status: 'LISTED' });
+  // Only the count is shown: one row, plus the per-status totals
+  const { data: tradeData } = useTradeListings({ status: 'LISTED', limit: 1 });
 
   const pins = (recentData?.items || []).map((item: any) => item.pin);
   const statsPins = (statsData?.items || []).map((item: any) => item.pin);
   const totalPins = recentData?.pagination?.total || 0;
-  const tradeListings = tradeData || [];
 
   const stats = {
     totalPins,
     limitedEdition: statsPins.filter((p: any) => p.isLimitedEdition).length,
-    activeListings: tradeListings.length,
+    activeListings: tradeData?.counts?.LISTED ?? 0,
     setsCount: new Set(
       statsPins.flatMap((p: any) => p.sets.map((s: any) => s.setId))
     ).size,

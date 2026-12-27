@@ -1,10 +1,10 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,30 @@ interface TradeListing {
   };
   user: TraderSummary;
 }
+
+// One page of GET /api/trade
+type ListingCounts = Record<ListingStatus, number>;
+interface ListingsPage {
+  listings: TradeListing[];
+  nextCursor: string | null;
+  counts: ListingCounts;
+}
+
+async function fetchListings(query: { status?: ListingStatus; cursor?: string; limit?: number }): Promise<ListingsPage> {
+  const qs = new URLSearchParams();
+  if (query.status) qs.set('status', query.status);
+  if (query.cursor) qs.set('cursor', query.cursor);
+  if (query.limit) qs.set('limit', String(query.limit));
+  const res = await fetch(`/api/trade${qs.size ? `?${qs}` : ''}`);
+  if (!res.ok) throw new Error('Failed to fetch trade listings');
+  return res.json();
+}
+
+// The listing tabs and the status each one asks the server for
+const LISTING_TABS = { all: undefined, listed: 'LISTED', pending: 'PENDING', traded: 'TRADED' } as const;
+type ListingTab = keyof typeof LISTING_TABS;
+const isListingTab = (tab: string): tab is ListingTab => tab in LISTING_TABS;
+const listingTabKey = (tab: ListingTab) => ['trade-listings', 'board', tab] as const;
 
 interface Matches {
   haveWhatYouWant: Array<TradeListing & { wantsFromYou: Array<{ id: string; title: string }> }>;
@@ -287,6 +311,58 @@ function OffersTab({ offers, isLoading, me }: { offers?: OfferSummary[]; isLoadi
   );
 }
 
+// One listing tab: its own pages and its own "Load more". Pages already
+// loaded stay on screen if the next one fails.
+function ListingsTab({ tab, me }: { tab: ListingTab; me?: string }) {
+  const status = LISTING_TABS[tab];
+  const { data, isLoading, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = useInfiniteQuery({
+    queryKey: listingTabKey(tab),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => fetchListings({ status, cursor: pageParam }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+  if (isLoading) return <ListSkeleton />;
+  if (!data) {
+    return (
+      <EmptyCard icon={GitCompare} title="Couldn't load listings">
+        <Button variant="outline" size="sm" onClick={() => refetch()}>
+          Try again
+        </Button>
+      </EmptyCard>
+    );
+  }
+  const listings = data.pages.flatMap((p) => p.listings).filter((l, i, all) => all.findIndex((m) => m.id === l.id) === i);
+  if (listings.length === 0) {
+    return (
+      <EmptyCard icon={GitCompare} title={tab === 'all' ? 'No trades listed yet' : `No ${tabLabel[tab]} trades`}>
+        Open a pin in{' '}
+        <Link href="/pins" className="underline">
+          My Collection
+        </Link>{' '}
+        and tap &quot;List for trade&quot;.
+      </EmptyCard>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      {listings.map((listing) => (
+        <ListingCard key={listing.id} listing={listing} mine={listing.user.id === me} />
+      ))}
+      {hasNextPage && (
+        <div className="flex flex-col items-center gap-2">
+          {isFetchNextPageError && <p className="text-sm text-magic-red">Couldn&apos;t load more listings.</p>}
+          <Button variant="outline" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
+            {isFetchingNextPage ? 'Loading…' : isFetchNextPageError ? 'Try again' : 'Load more'}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const tabLabel: Record<string, string> = { listed: 'active', pending: 'pending', traded: 'traded' };
+
 export default function TradePage() {
   return (
     <Suspense fallback={<ListSkeleton />}>
@@ -300,14 +376,22 @@ function TradeBoard() {
   const [selectedTab, setSelectedTab] = useState(searchParams.get('tab') === 'offers' ? 'offers' : 'matches');
   const { data: session } = useSession();
   const myId = session?.user?.id;
+  const queryClient = useQueryClient();
 
-  const { data: listings, isLoading } = useQuery<TradeListing[]>({
-    queryKey: ['trade-listings'],
-    queryFn: async () => {
-      const res = await fetch('/api/trade');
-      if (!res.ok) throw new Error('Failed to fetch trade listings');
-      return res.json();
-    },
+  // Leaving a listing tab drops its pages and cursor, so coming back starts
+  // again from the newest. This runs once the old tab has unmounted
+  // (inactive tabs aren't rendered), so nothing is still reading it.
+  useEffect(() => {
+    const tab = selectedTab;
+    return () => {
+      if (isListingTab(tab)) queryClient.removeQueries({ queryKey: listingTabKey(tab), exact: true });
+    };
+  }, [selectedTab, queryClient]);
+
+  // The stat cards: per-status totals (one row is fetched alongside)
+  const { data: countsPage } = useQuery({
+    queryKey: ['trade-listings', 'counts'],
+    queryFn: () => fetchListings({ limit: 1 }),
   });
 
   const { data: offerData, isLoading: offersLoading } = useQuery<{ offers: OfferSummary[]; needingMe: number }>({
@@ -320,13 +404,12 @@ function TradeBoard() {
     },
   });
 
-  const filteredListings = listings?.filter((listing) => selectedTab === 'all' || listing.status === selectedTab.toUpperCase());
-
+  const counts = countsPage?.counts;
   const stats = {
-    total: listings?.length || 0,
-    active: listings?.filter((l) => l.status === 'LISTED').length || 0,
-    pending: listings?.filter((l) => l.status === 'PENDING').length || 0,
-    traded: listings?.filter((l) => l.status === 'TRADED').length || 0,
+    total: counts ? counts.LISTED + counts.PENDING + counts.TRADED : 0,
+    active: counts?.LISTED ?? 0,
+    pending: counts?.PENDING ?? 0,
+    traded: counts?.TRADED ?? 0,
   };
 
   const statCards = [
@@ -337,7 +420,6 @@ function TradeBoard() {
   ];
 
   const tabClass = 'data-[state=active]:bg-primary data-[state=active]:text-primary-foreground';
-  const tabLabel: Record<string, string> = { listed: 'active', pending: 'pending', traded: 'traded' };
 
   return (
     <div className="space-y-6">
@@ -396,25 +478,9 @@ function TradeBoard() {
           <OffersTab offers={offerData?.offers} isLoading={offersLoading} me={myId} />
         </TabsContent>
 
-        {['all', 'listed', 'pending', 'traded'].map((tab) => (
+        {(Object.keys(LISTING_TABS) as ListingTab[]).map((tab) => (
           <TabsContent key={tab} value={tab} className="mt-6">
-            {isLoading ? (
-              <ListSkeleton />
-            ) : filteredListings && filteredListings.length > 0 ? (
-              <div className="space-y-4">
-                {filteredListings.map((listing) => (
-                  <ListingCard key={listing.id} listing={listing} mine={listing.user.id === myId} />
-                ))}
-              </div>
-            ) : (
-              <EmptyCard icon={GitCompare} title={tab === 'all' ? 'No trades listed yet' : `No ${tabLabel[tab]} trades`}>
-                Open a pin in{' '}
-                <Link href="/pins" className="underline">
-                  My Collection
-                </Link>{' '}
-                and tap &quot;List for trade&quot;.
-              </EmptyCard>
-            )}
+            <ListingsTab tab={tab} me={myId} />
           </TabsContent>
         ))}
       </Tabs>

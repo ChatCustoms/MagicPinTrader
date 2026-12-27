@@ -58,7 +58,7 @@ describe('a trader\'s public details', async () => {
 
   it('tells two traders with the same name apart on the listings page', async () => {
     signInAs(viewer);
-    const listings = await (await listListings(request(`/api/trade?status=LISTED`))).json();
+    const { listings } = await (await listListings(request(`/api/trade?status=LISTED`))).json();
     const byLister = (id: string) => listings.find((l: { user: { id: string } }) => l.user.id === id).user;
     const a = byLister(established.id);
     const b = byLister(lookalike.id);

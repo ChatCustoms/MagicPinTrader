@@ -199,10 +199,12 @@ export function useTags(search?: string) {
 }
 
 // Trading
-export function useTradeListings(filters?: { status?: string; userId?: string }) {
+// One page of GET /api/trade: { listings, nextCursor, counts }
+export function useTradeListings(filters?: { status?: string; userId?: string; limit?: number }) {
   const params = new URLSearchParams();
   if (filters?.status) params.append('status', filters.status);
   if (filters?.userId) params.append('userId', filters.userId);
+  if (filters?.limit) params.append('limit', String(filters.limit));
 
   return useQuery({
     queryKey: ['trade-listings', filters],
