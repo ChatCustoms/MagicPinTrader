@@ -16,6 +16,7 @@ import { FingerprintStatus } from '@/components/pins/fingerprint-status';
 import { ReportPinDialog } from '@/components/pins/report-pin-dialog';
 import { MergePinDialog } from '@/components/pins/merge-pin-dialog';
 import { SizedPinPhoto } from '@/components/pins/sized-pin-photo';
+import { TraderDetails } from '@/components/trade/trader-details';
 
 interface PinDetailProps {
   params: Promise<{
@@ -641,6 +642,7 @@ export default function PinDetailPage({ params }: PinDetailProps) {
                   <div key={listing.id}>
                     <span className="font-semibold text-card-foreground">{listing.user?.name || 'A collector'}</span>
                     {listing.note && <span className="text-muted-foreground">: {listing.note}</span>}
+                    {listing.user?.memberSince && <TraderDetails trader={listing.user} className="block" />}
                   </div>
                 ))}
               </CardContent>

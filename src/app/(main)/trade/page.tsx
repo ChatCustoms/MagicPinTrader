@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { GitCompare, Plus, CheckCircle, Clock, TrendingUp, Heart, Sparkles, Users, Inbox, ArrowRightLeft } from 'lucide-react';
 import { MakeOfferDialog } from '@/components/trade/make-offer-dialog';
 import { OfferStatusBadge, needsMe, type OfferSummary } from '@/components/trade/offer-status';
+import { TraderDetails, traderDetails, type TraderSummary } from '@/components/trade/trader-details';
 import { toast } from 'sonner';
 
 // Matches the database's TradeListingStatus
@@ -31,7 +32,7 @@ interface TradeListing {
     editionSize: number | null;
     photos: Array<{ url: string; alt: string | null }>;
   };
-  user: { id: string; name: string | null };
+  user: TraderSummary;
 }
 
 interface Matches {
@@ -39,7 +40,7 @@ interface Matches {
   wantWhatYouHave: Array<{
     listingId: string;
     pin: { id: string; title: string; photoUrl: string | null };
-    wantedBy: Array<{ id: string; name: string | null }>;
+    wantedBy: TraderSummary[];
   }>;
 }
 
@@ -87,6 +88,7 @@ function ListingCard({ listing, mine, children }: { listing: TradeListing; mine:
                 <span className="ml-2 font-semibold text-magic-gold">• Edition: {listing.pin.editionSize}</span>
               )}
             </CardDescription>
+            {!mine && <TraderDetails trader={listing.user} className="block" />}
             {listing.note && <p className="mt-2 text-sm text-muted-foreground">{listing.note}</p>}
             {children}
           </div>
@@ -198,7 +200,8 @@ function MatchesTab() {
                         </Link>
                       </CardTitle>
                       <CardDescription className="mt-1">
-                        Wanted by {m.wantedBy.map((u) => u.name || 'a collector').join(', ')}
+                        Wanted by{' '}
+                        {m.wantedBy.map((u) => `${u.name || 'a collector'} (${traderDetails(u)})`).join(', ')}
                       </CardDescription>
                     </div>
                   </div>
@@ -226,7 +229,8 @@ function MatchesTab() {
 
 function OfferRow({ offer, me }: { offer: OfferSummary; me?: string }) {
   const iSent = offer.fromUser.id === me;
-  const other = (iSent ? offer.toUser : offer.fromUser).name || 'a collector';
+  const otherTrader = iSent ? offer.toUser : offer.fromUser;
+  const other = otherTrader.name || 'a collector';
   const titles = (give: boolean) =>
     offer.items.filter((i) => (i.side === 'GIVE') === give).map((i) => i.pin.title).join(', ') || 'nothing yet';
   const youGive = titles(iSent);
@@ -241,6 +245,7 @@ function OfferRow({ offer, me }: { offer: OfferSummary; me?: string }) {
             <OfferStatusBadge status={offer.status} />
             {waiting && <Badge className="bg-magic-red text-white">Needs you</Badge>}
           </div>
+          <TraderDetails trader={otherTrader} className="block" />
           <CardDescription className="mt-1 flex flex-wrap items-center gap-1">
             <span>You give: {youGive}</span>
             <ArrowRightLeft className="mx-1 h-3 w-3" />

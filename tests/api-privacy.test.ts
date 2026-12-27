@@ -38,6 +38,15 @@ function keysIn(value: unknown, found = new Set<string>()): Set<string> {
   return found;
 }
 
+// A trader as other traders see them: name, month joined, completed trades
+// (no email or exact sign-up time; see src/lib/trader.ts)
+const asTrader = (u: { id: string; name: string | null; createdAt: Date }) => ({
+  id: u.id,
+  name: u.name,
+  memberSince: u.createdAt.toISOString().slice(0, 7),
+  completedTrades: 0,
+});
+
 describe('staff-only fields in ordinary responses', async () => {
   const t = randomUUID().slice(0, 8);
   const submitter = await makeUser();
@@ -76,7 +85,7 @@ describe('staff-only fields in ordinary responses', async () => {
     expect(json).toMatchObject({ id: pin.id, title: pin.title, status: 'APPROVED', canEdit: false, isStaff: false });
     expect(json.photos[0].url).toBe(`https://example.test/${t}.jpg`);
     expect(json.myItems.map((i: { kind: string }) => i.kind)).toEqual(['WISHLIST']);
-    expect(json.tradeListings[0].user).toEqual({ id: lister.id, name: lister.name });
+    expect(json.tradeListings[0].user).toEqual(asTrader(lister));
     expect(json.sets.map((s: { set: { id: string } }) => s.set.id)).toEqual([set.id]);
   });
 
@@ -94,7 +103,7 @@ describe('staff-only fields in ordinary responses', async () => {
     const listings = await (await listListings(request(`/api/trade?userId=${lister.id}`))).json();
     const mine = listings.find((l: { id: string }) => l.id === listing.id);
     expect(mine.pin.id).toBe(pin.id);
-    expect(mine.user).toEqual({ id: lister.id, name: lister.name });
+    expect(mine.user).toEqual(asTrader(lister));
     expectClean(listings);
 
     const matches = await (await tradeMatches()).json();

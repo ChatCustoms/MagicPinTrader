@@ -1,6 +1,7 @@
 // Labels and colours for trade offer statuses, and the shape the offer APIs return
 
 import { Badge } from '@/components/ui/badge';
+import type { TraderSummary } from '@/components/trade/trader-details';
 
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'COUNTERED' | 'CANCELLED' | 'COMPLETED';
 
@@ -18,8 +19,8 @@ export interface OfferSummary {
   fromConfirmedAt: string | null;
   toConfirmedAt: string | null;
   completedAt: string | null;
-  fromUser: { id: string; name: string | null };
-  toUser: { id: string; name: string | null };
+  fromUser: TraderSummary;
+  toUser: TraderSummary;
   items: OfferPinRow[];
 }
 

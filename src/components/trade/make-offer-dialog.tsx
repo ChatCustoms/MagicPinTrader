@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Check, Search } from 'lucide-react';
+import { traderDetails, type TraderSummary } from '@/components/trade/trader-details';
 
 const MAX = 5;
 
@@ -27,7 +28,8 @@ export interface OfferPin {
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  toUser: { id: string; name: string | null };
+  // A trader from a listing or offer (memberSince/completedTrades shown when given)
+  toUser: { id: string; name: string | null } & Partial<Pick<TraderSummary, 'memberSince' | 'completedTrades'>>;
   preselectGet?: string[];
   preselectGive?: string[];
   // Counter-offer: the offer being answered and the pins its sender offered
@@ -132,6 +134,11 @@ export function MakeOfferDialog({ open, onOpenChange, toUser, preselectGet = [],
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{counterOf ? `Counter-offer to ${name}` : `Make an offer to ${name}`}</DialogTitle>
+          {toUser.memberSince !== undefined && toUser.completedTrades !== undefined && (
+            <p className="text-xs text-muted-foreground">
+              {name}: {traderDetails({ memberSince: toUser.memberSince, completedTrades: toUser.completedTrades })}
+            </p>
+          )}
           <DialogDescription>
             Pick up to {MAX} of their pins and up to {MAX} of yours. Your email is never shown; arrange the swap in the
             offer&apos;s messages.

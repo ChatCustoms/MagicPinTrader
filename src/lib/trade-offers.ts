@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import type { Prisma, TradeOfferSide, TradeOfferStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { presentTrader, traderSelect, type TraderRow } from '@/lib/trader';
 
 export class OfferError extends Error {
   constructor(message: string, public status = 400) {
@@ -326,8 +327,8 @@ const offerSelect = {
   fromConfirmedAt: true,
   toConfirmedAt: true,
   completedAt: true,
-  fromUser: { select: { id: true, name: true } },
-  toUser: { select: { id: true, name: true } },
+  fromUser: { select: traderSelect },
+  toUser: { select: traderSelect },
   items: {
     select: {
       side: true,
@@ -344,7 +345,7 @@ export async function listOffers(me: string) {
     take: 100,
     select: { ...offerSelect, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, senderId: true } } },
   });
-  return offers;
+  return offers.map(withTraders);
 }
 
 export async function getOffer(me: string, offerId: string) {
@@ -361,7 +362,12 @@ export async function getOffer(me: string, offerId: string) {
     },
   });
   if (!offer || (offer.fromUser.id !== me && offer.toUser.id !== me)) throw new OfferError('Offer not found', 404);
-  return offer;
+  return withTraders(offer);
+}
+
+// Both sides of an offer as traders (name, month joined, completed trades)
+function withTraders<T extends { fromUser: TraderRow; toUser: TraderRow }>(offer: T) {
+  return { ...offer, fromUser: presentTrader(offer.fromUser), toUser: presentTrader(offer.toUser) };
 }
 
 export async function addMessage(me: string, offerId: string, body: string) {

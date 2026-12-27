@@ -13,6 +13,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { listingInclude, presentListing } from '@/lib/trade';
+import { presentTrader, traderSelect } from '@/lib/trader';
 
 const catalogPin = { status: 'APPROVED' as const, duplicateOfId: null };
 
@@ -59,7 +60,7 @@ export async function findTradeMatches(me: string) {
             userId: { not: me },
             user: { shareWishlist: true },
           },
-          select: { pinId: true, user: { select: { id: true, name: true } } },
+          select: { pinId: true, user: { select: traderSelect } },
         }),
   ]);
 
@@ -78,7 +79,7 @@ export async function findTradeMatches(me: string) {
     .map((l) => ({
       listingId: l.id,
       pin: { id: l.collectionItem.pin.id, title: l.collectionItem.pin.title, photoUrl: l.collectionItem.pin.photos[0]?.url ?? null },
-      wantedBy: wanters.filter((w) => w.pinId === l.collectionItem.pin.id).map((w) => w.user),
+      wantedBy: wanters.filter((w) => w.pinId === l.collectionItem.pin.id).map((w) => presentTrader(w.user)),
     }))
     .filter((x) => x.wantedBy.length > 0);
 

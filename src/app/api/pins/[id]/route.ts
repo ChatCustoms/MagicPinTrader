@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { pinSetsFor, visibleSetsWhere } from '@/lib/set-access';
 import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { unknownPinRelation } from '@/lib/pin-relations';
+import { presentTrader, traderSelect } from '@/lib/trader';
 import { isUpcUniqueViolation, upcConflict, upcTakenResponse } from '@/lib/pin-upc';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
@@ -82,7 +83,7 @@ export async function GET(req: NextRequest, context: RouteParams) {
         note: true,
         status: true,
         createdAt: true,
-        collectionItem: { select: { user: { select: { id: true, name: true } } } },
+        collectionItem: { select: { user: { select: traderSelect } } },
       },
     });
 
@@ -105,7 +106,7 @@ export async function GET(req: NextRequest, context: RouteParams) {
     return NextResponse.json({
       ...pinFor(catalog, session.user),
       myItems: collectionItems,
-      tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: collectionItem.user })),
+      tradeListings: listings.map(({ collectionItem, ...l }) => ({ ...l, user: presentTrader(collectionItem.user) })),
       canEdit,
       isStaff: isStaff(session.user),
       myReport,

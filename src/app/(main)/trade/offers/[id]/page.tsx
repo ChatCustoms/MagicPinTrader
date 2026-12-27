@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { MakeOfferDialog } from '@/components/trade/make-offer-dialog';
 import { OfferStatusBadge, type OfferPinRow, type OfferSummary } from '@/components/trade/offer-status';
+import { TraderDetails } from '@/components/trade/trader-details';
 
 interface OfferDetail extends OfferSummary {
   counters: { id: string }[];
@@ -158,6 +159,9 @@ export default function OfferPage() {
         </h1>
         <OfferStatusBadge status={offer.status} />
       </div>
+      <p className="text-sm text-muted-foreground">
+        {otherName}: <TraderDetails trader={other} />
+      </p>
       <p className="text-muted-foreground">{next[offer.status]}</p>
 
       {offer.status === 'COUNTERED' && offer.counters[0] && (
