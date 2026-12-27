@@ -22,8 +22,9 @@ import { pinSetsFor } from '@/lib/set-access';
 import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
 import { unknownPinRelation } from '@/lib/pin-relations';
+import { isUpcUniqueViolation, upcConflict, upcTakenResponse } from '@/lib/pin-upc';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
-import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
+import { isStaff, visiblePinsWhere } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
@@ -335,30 +336,9 @@ export async function POST(req: NextRequest) {
     // DUPLICATE CHECK: UPC/SKU
     // If a UPC/SKU is provided, ensure it's unique in the database
     // ----------------------------------------
-    if (data.upcSku) {
-      const existing = await prisma.pin.findUnique({
-        where: { upcSku: data.upcSku },
-        select: {
-          id: true,
-          title: true,
-          manufacturer: true,
-          status: true,
-          createdById: true,
-          duplicateOfId: true,
-        },
-      });
-      if (existing) {
-        // Name the existing pin only if the caller may see it
-        const { createdById, duplicateOfId, ...shown } = existing;
-        return NextResponse.json(
-          {
-            error: 'Pin with this UPC/SKU already exists',
-            ...(canSeePin(existing, session.user) && { existingPin: shown }),
-          },
-          { status: 409 }
-        );
-      }
-    }
+    // The same answer whoever holds the code (see pin-upc.ts)
+    const upcTaken = await upcConflict(data.upcSku, session.user);
+    if (upcTaken) return upcTaken;
 
     // ----------------------------------------
     // SIMILARITY CHECK: Title + Manufacturer
@@ -536,6 +516,8 @@ export async function POST(req: NextRequest) {
     if (error instanceof SetSubmissionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    // Another request took the UPC/SKU between the check and the write
+    if (isUpcUniqueViolation(error)) return upcTakenResponse();
     logError('Error creating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },

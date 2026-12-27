@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { pinSetsFor, visibleSetsWhere } from '@/lib/set-access';
 import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { unknownPinRelation } from '@/lib/pin-relations';
+import { isUpcUniqueViolation, upcConflict, upcTakenResponse } from '@/lib/pin-upc';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
@@ -167,6 +168,9 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     if (unknown) {
       return NextResponse.json({ error: unknown }, { status: 400 });
     }
+    // A UPC/SKU another pin already has: 409, the same whoever holds it
+    const upcTaken = await upcConflict(data.upcSku, session.user, id);
+    if (upcTaken) return upcTaken;
 
     // Update pin
     // Only sets this user can see are changed: links to sets hidden from
@@ -246,6 +250,8 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     if (error instanceof SetSubmissionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    // Another request took the UPC/SKU between the check and the write
+    if (isUpcUniqueViolation(error)) return upcTakenResponse();
     logError('Error updating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
