@@ -3,9 +3,9 @@ import { SET_CATEGORY_KEYS } from './set-categories';
 
 // User schemas
 export const registerSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  email: z.string().trim().toLowerCase().email('Invalid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  name: z.string().trim().min(1, 'Name is required').max(100, 'Keep your name under 100 characters'),
+  email: z.string().trim().toLowerCase().max(254).email('Invalid email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200, 'Keep the password under 200 characters'),
 });
 
 export const loginSchema = z.object({
@@ -18,29 +18,36 @@ export const loginSchema = z.object({
 // Defaults live only in the create schemas. zod 4 applies a field's default
 // even inside .partial(), so an edit schema built from a schema with defaults
 // would quietly reset fields the edit didn't send (e.g. quantity back to 1).
+//
+// Lengths are capped well above real catalog values, so oversized text is
+// refused with a 400 instead of being stored. Text is trimmed.
+const MAX_ID = 100;
+const id = z.string().min(1).max(MAX_ID);
+const text = (max: number, label: string) => z.string().trim().max(max, `Keep the ${label} under ${max} characters`);
+// A list of ids, each kept once
+const idList = (max: number, label: string) =>
+  z.array(id).max(max, `At most ${max} ${label}`).transform((ids) => [...new Set(ids)]);
 const pinFields = z.object({
-  title: z.string().min(1, 'Title is required'),
-  description: z.string().optional(),
+  title: text(200, 'title').min(1, 'Title is required'),
+  description: text(5000, 'description').optional(),
   releaseDate: z.string().datetime().optional().nullable(),
   releaseYear: z.number().int().min(1900).max(new Date().getFullYear() + 1).optional().nullable(),
-  manufacturer: z.string().optional().nullable(),
-  backstampText: z.string().optional().nullable(),
+  manufacturer: text(200, 'manufacturer').optional().nullable(),
+  backstampText: text(1000, 'backstamp text').optional().nullable(),
   isLimitedEdition: z.boolean().optional(),
-  editionSize: z.number().int().positive().optional().nullable(),
-  finish: z.string().optional().nullable(),
-  colorway: z.string().optional().nullable(),
-  dimensions: z.string().optional().nullable(),
-  weight: z.number().positive().optional().nullable(),
-  priceOriginal: z.number().positive().optional().nullable(),
-  upcSku: z.string().optional().nullable(),
+  editionSize: z.number().int().positive().max(1_000_000).optional().nullable(),
+  finish: text(200, 'finish').optional().nullable(),
+  colorway: text(200, 'colorway').optional().nullable(),
+  dimensions: text(200, 'dimensions').optional().nullable(),
+  weight: z.number().positive().max(100_000).optional().nullable(),
+  priceOriginal: z.number().positive().max(1_000_000).optional().nullable(),
+  upcSku: text(100, 'UPC/SKU').optional().nullable(),
 
-  // Relations (IDs)
-  franchiseId: z.string().optional().nullable(),
-
-  // Arrays of IDs or names (for creation)
-  setIds: z.array(z.string()).optional(),
-  characterIds: z.array(z.string()).optional(),
-  tagIds: z.array(z.string()).optional(),
+  // Relations (IDs); unknown ones are refused in the route (pin-relations.ts)
+  franchiseId: id.optional().nullable(),
+  setIds: idList(50, 'sets').optional(),
+  characterIds: idList(50, 'characters').optional(),
+  tagIds: idList(50, 'tags').optional(),
 });
 
 export const createPinSchema = pinFields.extend({
@@ -121,7 +128,7 @@ export const createTradeListingSchema = z.object({
 
 export const updateTradeListingSchema = z.object({
   status: z.enum(['LISTED', 'PENDING', 'TRADED']),
-  note: z.string().optional().nullable(),
+  note: z.string().max(1000).optional().nullable(),
 });
 
 // CSV import schema (row validation)
@@ -173,18 +180,18 @@ export const csvPinRowSchema = z.object({
 
 // Query parameter schemas
 export const pinFilterSchema = z.object({
-  search: z.string().optional(),
+  search: z.string().max(100).optional(),
   releaseYear: z.number().int().optional(),
   isLimitedEdition: z.boolean().optional(),
-  manufacturer: z.string().optional(),
+  manufacturer: z.string().max(200).optional(),
   mine: z.enum(['owned', 'wishlist', 'notOwned']).optional(),
-  franchiseId: z.string().optional(),
-  setId: z.string().optional(),
-  characterId: z.string().optional(),
-  tagId: z.string().optional(),
+  franchiseId: id.optional(),
+  setId: id.optional(),
+  characterId: id.optional(),
+  tagId: id.optional(),
   minEditionSize: z.number().int().optional(),
   maxEditionSize: z.number().int().optional(),
-  page: z.number().int().positive().default(1),
+  page: z.number().int().positive().max(100_000).default(1),
   limit: z.number().int().positive().max(100).default(20),
   sortBy: z.enum(['createdAt', 'releaseYear', 'title', 'editionSize']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),

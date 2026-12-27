@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     // STEP 1: Parse Request Body
     // ----------------------------------------
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
 
     // ----------------------------------------
     // STEP 2: Validate Input Data
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     if (!validated.success) {
       // Validation failed - return detailed error messages
       return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
+        { error: validated.error.issues[0]?.message ?? 'Validation failed', details: validated.error.issues },
         { status: 400 }
       );
     }

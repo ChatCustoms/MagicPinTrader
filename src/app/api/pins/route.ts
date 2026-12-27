@@ -21,6 +21,7 @@ import { prisma } from '@/lib/prisma';
 import { pinSetsFor } from '@/lib/set-access';
 import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
 import { createPinSchema, pinFilterSchema } from '@/lib/validations';
+import { unknownPinRelation } from '@/lib/pin-relations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { canSeePin, isStaff, visiblePinsWhere } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
     // PARSE AND VALIDATE QUERY PARAMETERS
     // Uses Zod schema for type safety and validation
     // ----------------------------------------
-    const filters = pinFilterSchema.parse({
+    const parsedFilters = pinFilterSchema.safeParse({
       search: searchParams.get('search') || undefined,
       releaseYear: searchParams.get('releaseYear') ? parseInt(searchParams.get('releaseYear')!) : undefined,
       isLimitedEdition: { true: true, false: false }[searchParams.get('isLimitedEdition') ?? ''],
@@ -90,6 +91,10 @@ export async function GET(req: NextRequest) {
       sortBy: (searchParams.get('sortBy') as any) || 'createdAt',
       sortOrder: (searchParams.get('sortOrder') as any) || 'desc',
     });
+    if (!parsedFilters.success) {
+      return NextResponse.json({ error: 'Invalid filters' }, { status: 400 });
+    }
+    const filters = parsedFilters.data;
 
     // ----------------------------------------
     // BUILD WHERE CLAUSE
@@ -300,17 +305,23 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     // VALIDATE REQUEST BODY
     // ----------------------------------------
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const validated = createPinSchema.safeParse(body);
 
     if (!validated.success) {
       return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
+        { error: validated.error.issues[0]?.message ?? 'Validation failed', details: validated.error.issues },
         { status: 400 }
       );
     }
 
     const data = validated.data;
+
+    // Unknown franchise, character or tag ids: 400, not a failed write
+    const unknown = await unknownPinRelation(data);
+    if (unknown) {
+      return NextResponse.json({ error: unknown }, { status: 400 });
+    }
 
     // Photos must be images this user uploaded to our Cloudinary folder
     if (data.photoUrls?.some((url) => !isOwnCloudinaryUrl(url, session.user.id))) {

@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { pinSetsFor, visibleSetsWhere } from '@/lib/set-access';
 import { SetSubmissionError, pinSetLinks } from '@/lib/set-submission';
+import { unknownPinRelation } from '@/lib/pin-relations';
 import { updatePinSchema } from '@/lib/validations';
 import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
@@ -131,7 +132,7 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     }
 
     const { id } = await context.params;
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
 
     // Check if pin exists and user has permission
     const existingPin = await prisma.pin.findUnique({
@@ -154,12 +155,18 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 
     if (!validated.success) {
       return NextResponse.json(
-        { error: 'Validation failed', details: validated.error.issues },
+        { error: validated.error.issues[0]?.message ?? 'Validation failed', details: validated.error.issues },
         { status: 400 }
       );
     }
 
     const data = validated.data;
+
+    // Unknown franchise, character or tag ids: 400, not a failed write
+    const unknown = await unknownPinRelation(data);
+    if (unknown) {
+      return NextResponse.json({ error: unknown }, { status: 400 });
+    }
 
     // Update pin
     // Only sets this user can see are changed: links to sets hidden from
