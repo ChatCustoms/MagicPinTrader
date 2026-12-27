@@ -11,6 +11,8 @@
  *
  * SECURITY FEATURES:
  * - Always returns success (prevents email enumeration attacks)
+ * - Answers before creating the token or sending the email (both run after
+ *   the response), so the response time doesn't reveal whether the account exists
  * - Tokens expire after 1 hour
  * - Old tokens are deleted when new ones are created
  * - Tokens are cryptographically secure
@@ -24,7 +26,7 @@
  * - 500: Internal server error
  */
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { randomBytes } from 'crypto';
@@ -35,7 +37,7 @@ import { logError } from '@/lib/log';
 
 // Validation schema for the request
 const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email address'),
+  email: z.string().max(254).email('Invalid email address'),
 });
 
 export async function POST(req: NextRequest) {
@@ -50,7 +52,7 @@ export async function POST(req: NextRequest) {
     // ----------------------------------------
     // STEP 1: Parse and validate request body
     // ----------------------------------------
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const validated = forgotPasswordSchema.safeParse(body);
 
     if (!validated.success) {
@@ -89,41 +91,49 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // ----------------------------------------
-    // STEP 3: Delete any existing tokens for this email
-    // ----------------------------------------
-    await prisma.passwordResetToken.deleteMany({
-      where: { email: normalizedEmail },
+    // Steps 3-6 run after the response is sent, so a known address isn't
+    // answered more slowly than an unknown one. Failures are only logged.
+    after(async () => {
+      try {
+        // ----------------------------------------
+        // STEP 3: Delete any existing tokens for this email
+        // ----------------------------------------
+        await prisma.passwordResetToken.deleteMany({
+          where: { email: normalizedEmail },
+        });
+
+        // ----------------------------------------
+        // STEP 4: Generate secure reset token
+        // 32 bytes = 64 hex characters, cryptographically secure
+        // ----------------------------------------
+        const token = randomBytes(32).toString('hex');
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour from now
+
+        // ----------------------------------------
+        // STEP 5: Store token in database
+        // ----------------------------------------
+        await prisma.passwordResetToken.create({
+          data: {
+            email: normalizedEmail,
+            token: hashToken(token), // store the hash; the raw token is only emailed
+            expiresAt,
+          },
+        });
+
+        // ----------------------------------------
+        // STEP 6: Send password reset email
+        // ----------------------------------------
+        try {
+          await sendPasswordResetEmail(normalizedEmail, token);
+        } catch (emailError) {
+          logError('[FORGOT PASSWORD] Failed to send email', emailError);
+          // Don't expose email sending failures to the user
+          // The token is still created, so admin can manually help if needed
+        }
+      } catch (error) {
+        logError('[FORGOT PASSWORD] Error after response', error);
+      }
     });
-
-    // ----------------------------------------
-    // STEP 4: Generate secure reset token
-    // 32 bytes = 64 hex characters, cryptographically secure
-    // ----------------------------------------
-    const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour from now
-
-    // ----------------------------------------
-    // STEP 5: Store token in database
-    // ----------------------------------------
-    await prisma.passwordResetToken.create({
-      data: {
-        email: normalizedEmail,
-        token: hashToken(token), // store the hash; the raw token is only emailed
-        expiresAt,
-      },
-    });
-
-    // ----------------------------------------
-    // STEP 6: Send password reset email
-    // ----------------------------------------
-    try {
-      await sendPasswordResetEmail(normalizedEmail, token);
-    } catch (emailError) {
-      logError('[FORGOT PASSWORD] Failed to send email', emailError);
-      // Don't expose email sending failures to the user
-      // The token is still created, so admin can manually help if needed
-    }
 
     // ----------------------------------------
     // STEP 7: Return success response

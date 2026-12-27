@@ -23,6 +23,7 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [signingOutAll, setSigningOutAll] = useState(false);
   const [profileData, setProfileData] = useState({
     name: '',
     email: '',
@@ -323,6 +324,41 @@ export default function ProfilePage() {
       </form>
 
       <TradingSettings />
+
+      {/* End every session, on every device */}
+      <Card className="border-border bg-card">
+        <CardHeader>
+          <CardTitle className="text-lg">Sign out everywhere</CardTitle>
+          <CardDescription>
+            Signs you out on every phone, tablet and computer, this one included. Use it if you signed in
+            on a device you no longer use or think someone else has access. Otherwise you are signed out
+            after 14 days without a visit, and 30 days after signing in.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={signingOutAll}
+            className="w-full sm:w-auto"
+            onClick={async () => {
+              if (!window.confirm('Sign out on every device, including this one?')) return;
+              setSigningOutAll(true);
+              try {
+                const res = await fetch('/api/profile/sign-out-everywhere', { method: 'POST' });
+                if (res.status === 429) throw new Error('Too many attempts. Try again later.');
+                if (!res.ok) throw new Error('Could not sign out everywhere');
+                await signOut({ redirectTo: '/auth/signin' });
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : 'Could not sign out everywhere');
+                setSigningOutAll(false);
+              }
+            }}
+          >
+            {signingOutAll ? 'Signing out...' : 'Sign out everywhere'}
+          </Button>
+        </CardContent>
+      </Card>
 
       {/* Delete your own account */}
       <Card className="border-red-300 bg-card">

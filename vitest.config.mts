@@ -18,5 +18,9 @@ export default defineConfig({
     env: { DATABASE_URL: TEST_DATABASE_URL, AUTH_SECRET: 'test-only-secret' },
     fileParallelism: false, // the files share one database
     testTimeout: 20_000,
+    // next-auth imports "next/server" without a file extension, which Node's
+    // own loader can't resolve; letting Vite load it fixes that. Only tests
+    // that use the real auth.ts load next-auth (the rest mock it).
+    server: { deps: { inline: ['next-auth'] } },
   },
 });

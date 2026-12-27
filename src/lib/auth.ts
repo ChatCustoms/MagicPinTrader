@@ -25,6 +25,65 @@ function cookieSafeImage(image: string | null | undefined): string | null {
   return /^https?:\/\//.test(image) ? image : null;
 }
 
+// Sessions: signed out after 14 days without a visit (each visit renews the
+// cookie, so this is an idle limit), and 30 days after signing in whatever
+// happens (checked in the jwt callback using our own signedInAt).
+const SESSION_IDLE_SECONDS = 14 * 24 * 60 * 60;
+export const SESSION_MAX_SECONDS = 30 * 24 * 60 * 60;
+
+// A bcrypt hash (cost 12, like real passwords) of a random string nobody
+// knows. An unknown email is checked against it, so it takes as long as a
+// wrong password and the timing doesn't reveal which emails have accounts.
+const DUMMY_HASH = '$2b$12$NZJxymuDP4PTYT7unANDAuigsARKQrZBc2lQr2YaWv3OB.2cj3/L6';
+
+export async function authorizeCredentials(credentials: Partial<Record<string, unknown>>, request: Request) {
+  const validated = loginSchema.safeParse(credentials);
+
+  if (!validated.success) {
+    return null;
+  }
+
+  const { email, password } = validated.data;
+
+  // Normalize email to lowercase for case-insensitive matching
+  const normalizedEmail = email.toLowerCase().trim();
+
+  // Every attempt counts, successful or not: 10 per 15 minutes from one
+  // IP, and 5 per 15 minutes against one account.
+  const byIp = await rateLimit('signin-ip', getClientIp(request.headers), 10, 15 * 60);
+  const byEmail = await rateLimit('signin-email', normalizedEmail, 5, 15 * 60);
+  if (!byIp.ok || !byEmail.ok) {
+    throw new RateLimitedSignin();
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+  });
+
+  if (!user) {
+    await compare(password, DUMMY_HASH);
+    return null;
+  }
+
+  const isValidPassword = await compare(password, user.hashedPassword);
+
+  if (!isValidPassword) {
+    return null;
+  }
+
+  if (!user.emailVerifiedAt) {
+    throw new UnverifiedSignin();
+  }
+
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    image: cookieSafeImage(user.profileImage),
+  };
+}
+
 export const authConfig: NextAuthConfig = {
   trustHost: true,
   providers: [
@@ -33,52 +92,7 @@ export const authConfig: NextAuthConfig = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials, request) {
-        const validated = loginSchema.safeParse(credentials);
-
-        if (!validated.success) {
-          return null;
-        }
-
-        const { email, password } = validated.data;
-
-        // Normalize email to lowercase for case-insensitive matching
-        const normalizedEmail = email.toLowerCase().trim();
-
-        // Every attempt counts, successful or not: 10 per 15 minutes from one
-        // IP, and 5 per 15 minutes against one account.
-        const byIp = await rateLimit('signin-ip', getClientIp(request.headers), 10, 15 * 60);
-        const byEmail = await rateLimit('signin-email', normalizedEmail, 5, 15 * 60);
-        if (!byIp.ok || !byEmail.ok) {
-          throw new RateLimitedSignin();
-        }
-
-        const user = await prisma.user.findUnique({
-          where: { email: normalizedEmail },
-        });
-
-        if (!user) {
-          return null;
-        }
-
-        const isValidPassword = await compare(password, user.hashedPassword);
-
-        if (!isValidPassword) {
-          return null;
-        }
-
-        if (!user.emailVerifiedAt) {
-          throw new UnverifiedSignin();
-        }
-
-        return {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          image: cookieSafeImage(user.profileImage),
-        };
-      },
+      authorize: authorizeCredentials,
     }),
   ],
   callbacks: {
@@ -93,7 +107,8 @@ export const authConfig: NextAuthConfig = {
       } else if (token.id) {
         // Re-check the account on every session read: this picks up role
         // changes immediately and rejects sessions that predate a password
-        // reset or belong to a deleted user.
+        // reset or "Sign out everywhere" (both set passwordChangedAt), belong
+        // to a deleted user, or began more than SESSION_MAX_SECONDS ago.
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id as string },
           select: { role: true, passwordChangedAt: true },
@@ -102,7 +117,8 @@ export const authConfig: NextAuthConfig = {
           ? Math.floor(dbUser.passwordChangedAt.getTime() / 1000)
           : 0;
         const signedInAt = (token.signedInAt as number | undefined) ?? 0;
-        if (!dbUser || signedInAt < changedAt) {
+        const tooOld = Math.floor(Date.now() / 1000) - signedInAt > SESSION_MAX_SECONDS;
+        if (!dbUser || signedInAt < changedAt || tooOld) {
           // Returning null makes NextAuth delete the session cookie, so the
           // browser and every server-side auth() call see "signed out".
           return null;
@@ -130,6 +146,7 @@ export const authConfig: NextAuthConfig = {
   },
   session: {
     strategy: 'jwt',
+    maxAge: SESSION_IDLE_SECONDS,
   },
 };
 
