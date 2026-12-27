@@ -46,8 +46,12 @@ Security work completed in late 2026:
 
 ## Still open
 
-- **`npm audit`** reports 7 findings (6 high, 1 moderate). The Prisma ones are in the Prisma CLI, which runs only on a developer machine and in the builds, never on user input; the Prisma 7 upgrade is deferred. The rest haven't been reviewed yet.
-- **`papaparse`** is still a dependency but nothing in `src/` uses it since CSV import was turned off; it can be removed or used by the rebuilt import.
+- **`npm audit`** reports 4 high findings, all one chain inside the Prisma CLI: `prisma` → `@prisma/config` → `deepmerge-ts` and `effect`. They are accepted for now; the fix is the Prisma 7 major upgrade, which is deferred as its own project (new config, client and generator changes) rather than done to clear warnings. Reviewed against the full advisories (Dec 2026):
+  - `deepmerge-ts` < 8.0.0, [GHSA-ggr8-5vv4-36mx](https://github.com/advisories/GHSA-ggr8-5vv4-36mx): merging two objects that both refer back to themselves overflows the stack. `@prisma/config` uses it only to merge a `prisma.config.ts` file when the CLI loads one. This project has no active config file (only `prisma.config.ts.disabled`), and a config file is written by us, never by users.
+  - `effect` ≤ 3.22.0, [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw): slow regex in `Schema.TemplateLiteral` on untrusted input. `@prisma/config` doesn't use `TemplateLiteral`, and it only reads that config file.
+  - Neither package is loaded by the running app: `@prisma/client` doesn't depend on `@prisma/config`, and the built server code doesn't contain them. They run only in `prisma generate`, migrations and the builds.
+  - Revisit with the Prisma 7 upgrade, or sooner if an advisory turns up in `@prisma/client` or anything the app loads at runtime.
+- **Dependency clean-up (F7, Dec 2026):** removed `papaparse`, `@types/papaparse`, `recharts` and `@hookform/resolvers`, which nothing imported. This cleared the `papaparse` and `es-toolkit` (via `recharts`) advisories. `npm audit fix` raised `semver` within its allowed ranges, in lint tooling only. A rebuilt CSV import would need a CSV parser added back at a fixed version (`papaparse` ≥ 5.7.1).
 - **CSV import** is turned off; Add many replaces it for now.
 - **Pin labels:** there is no UI to assign franchises, characters or tags to pins. Proposed: fields on the edit page and bulk labelling for moderators.
 - **No separate development database:** a local `.env` points at production.
