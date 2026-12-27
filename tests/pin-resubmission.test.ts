@@ -2,6 +2,7 @@
 // pin and send it back for review (REJECTED -> PENDING). Nobody else sees
 // the feedback. Each test reads real route responses and the database.
 import { describe, expect, it } from 'vitest';
+import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { GET as getPin, PATCH as editPin } from '@/app/api/pins/[id]/route';
 import { GET as listPins } from '@/app/api/pins/route';
@@ -11,7 +12,7 @@ import { GET as moderationQueue, POST as moderate } from '@/app/api/pins/moderat
 import { POST as resubmit } from '@/app/api/pins/[id]/resubmit/route';
 import { GET as listCollection } from '@/app/api/collection/route';
 import { GET as listListings } from '@/app/api/trade/route';
-import { contributorFeedback, resubmitBlocked } from '@/lib/pin-feedback';
+import { RESUBMIT_COOLDOWN_HOURS, contributorFeedback, resubmitAvailableAt, resubmitBlocked } from '@/lib/pin-feedback';
 import { prisma } from '@/lib/prisma';
 import { give, makePin, makeUser, params, request, signInAs } from './helpers';
 
@@ -23,6 +24,21 @@ const stateOf = (id: string) =>
     where: { id },
     select: { status: true, title: true, createdById: true, moderationNotes: true, moderatedById: true, moderatedAt: true, duplicateOfId: true },
   });
+
+// Waits until n database sessions are blocked on a lock while updating a
+// pin. It polls an observable state (pg_stat_activity), so nothing depends
+// on how long a step takes; it gives up after about 5 seconds.
+async function waitForPinUpdateWaiters(n: number) {
+  for (let i = 0; i < 200; i++) {
+    const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
+      SELECT count(*)::int AS waiting FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+        AND query ILIKE 'UPDATE%"Pin"%'`;
+    if (waiting >= n) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`Expected ${n} pin updates waiting on a lock`);
+}
 
 describe('rejected pin resubmission', async () => {
   const contributor = await makeUser();
@@ -269,6 +285,128 @@ describe('rejected pin resubmission', async () => {
       const theirs = moderate(request('/api/pins/moderate', { method: 'POST', body: { pinId: pin.id, action: 'RESTORE' } }));
       await Promise.all([mine, theirs]);
       expect(['PENDING', 'APPROVED']).toContain((await stateOf(pin.id)).status);
+    });
+  });
+
+  describe('waiting after a rejection', () => {
+    const HOUR = 60 * 60 * 1000;
+    async function rejectedAgo(ms: number) {
+      const pin = await makePin(contributor.id, 'REJECTED');
+      const moderatedAt = new Date(Date.now() - ms);
+      await prisma.pin.update({ where: { id: pin.id }, data: { moderationNotes: note(), moderatedById: staff.id, moderatedAt } });
+      return { ...pin, moderatedAt };
+    }
+
+    it('the contributor can\'t resubmit within 24 hours of the rejection; nothing changes', async () => {
+      const pin = await rejectedAgo(1 * HOUR);
+      signInAs(contributor);
+      const before = await stateOf(pin.id);
+      const res = await send(pin.id);
+      expect(res.status).toBe(429);
+      const body = await res.json();
+      const availableAt = new Date(pin.moderatedAt.getTime() + RESUBMIT_COOLDOWN_HOURS * HOUR);
+      expect(body.resubmitAfter).toBe(availableAt.toISOString());
+      expect(body.error).toMatch(/24 hours after it was rejected/);
+      const retryAfter = Number(res.headers.get('Retry-After'));
+      expect(retryAfter).toBeGreaterThan(22 * 60 * 60);
+      expect(retryAfter).toBeLessThanOrEqual(23 * 60 * 60 + 1);
+      expect(await stateOf(pin.id)).toEqual(before);
+
+      // The pin page says when, and offers no button yet
+      const json = await (await detail(pin.id)).json();
+      expect(json.canResubmit).toBe(false);
+      expect(json.resubmitAfter).toBe(availableAt.toISOString());
+    });
+
+    it('after 24 hours it goes through', async () => {
+      const pin = await rejectedAgo(25 * HOUR);
+      signInAs(contributor);
+      const json = await (await detail(pin.id)).json();
+      expect(json.canResubmit).toBe(true);
+      expect(json.resubmitAfter).toBeNull();
+      expect((await send(pin.id)).status).toBe(200);
+      expect((await stateOf(pin.id)).status).toBe('PENDING');
+    });
+
+    it('a rejection through the moderation queue starts the wait', async () => {
+      const pin = await makePin(contributor.id, 'PENDING');
+      signInAs(staff);
+      const reject = await moderate(request('/api/pins/moderate', { method: 'POST', body: { pinId: pin.id, action: 'REJECT', notes: 'Wrong name' } }));
+      expect(reject.status).toBe(200);
+      signInAs(contributor);
+      expect((await send(pin.id)).status).toBe(429);
+      expect((await stateOf(pin.id)).status).toBe('REJECTED');
+    });
+
+    it('staff don\'t wait', async () => {
+      const pin = await rejectedAgo(1 * HOUR);
+      signInAs(staff);
+      expect((await (await detail(pin.id)).json()).resubmitAfter).toBeNull();
+      expect((await send(pin.id)).status).toBe(200);
+      expect((await stateOf(pin.id)).status).toBe('PENDING');
+    });
+
+    it('a newer rejection recorded while a resubmit is in flight wins: 409, and the new wait stands', async () => {
+      // An old rejection, past its wait, so the resubmit passes every check
+      const pin = await rejectedAgo(25 * HOUR);
+      const secondModerator = await makeUser('MODERATOR');
+      signInAs(contributor);
+
+      // Lock the pin's row. The resubmit reads the pin (a plain read isn't
+      // blocked), then its conditional write waits on this lock.
+      let go!: () => void;
+      let locked!: () => void;
+      const proceed = new Promise<void>((r) => (go = r));
+      const isLocked = new Promise<void>((r) => (locked = r));
+      const newerNotes = `Still blurry ${randomUUID().slice(0, 6)}`;
+      let newerAt!: Date;
+      const newerRejection = prisma.$transaction(
+        async (tx: Prisma.TransactionClient) => {
+          await tx.$queryRaw`SELECT id FROM "Pin" WHERE id = ${pin.id} FOR UPDATE`;
+          locked();
+          await proceed;
+          // Meanwhile, elsewhere: the pin went back to the queue and a
+          // moderator rejected it again, with a new decision time
+          await tx.pin.update({ where: { id: pin.id }, data: { status: 'PENDING' } });
+          newerAt = new Date();
+          await tx.pin.update({
+            where: { id: pin.id },
+            data: { status: 'REJECTED', moderationNotes: newerNotes, moderatedById: secondModerator.id, moderatedAt: newerAt },
+          });
+        },
+        { timeout: 15_000 }
+      );
+      await isLocked;
+
+      const inFlight = send(pin.id);
+      await waitForPinUpdateWaiters(1); // the resubmit's write is now waiting on the row
+      go();
+      await newerRejection; // the newer rejection commits; the waiting write re-checks its conditions
+
+      const res = await inFlight;
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/changed just now/);
+
+      // The newer rejection is intact, and its own wait now applies
+      const after = await stateOf(pin.id);
+      expect(after).toMatchObject({
+        status: 'REJECTED',
+        moderationNotes: newerNotes,
+        moderatedById: secondModerator.id,
+        moderatedAt: newerAt,
+        duplicateOfId: null,
+      });
+      expect((await send(pin.id)).status).toBe(429);
+      expect((await stateOf(pin.id)).status).toBe('REJECTED');
+    });
+
+    it('the wait itself: 24 hours from the decision, none without one', () => {
+      const at = new Date('2026-12-20T10:00:00Z');
+      const later = (ms: number) => new Date(at.getTime() + ms);
+      expect(resubmitAvailableAt({ moderatedAt: at }, contributor, later(24 * HOUR - 1))).toEqual(later(24 * HOUR));
+      expect(resubmitAvailableAt({ moderatedAt: at }, contributor, later(24 * HOUR))).toBeNull();
+      expect(resubmitAvailableAt({ moderatedAt: null }, contributor, at)).toBeNull();
+      expect(resubmitAvailableAt({ moderatedAt: at }, staff, at)).toBeNull();
     });
   });
 

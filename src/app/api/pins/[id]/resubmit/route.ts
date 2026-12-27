@@ -9,6 +9,8 @@
  *
  * 404: missing, or a pin the caller can't see. 403: someone else's pin.
  * 409: not rejected (already pending or approved), or merged.
+ * 429: rejected less than RESUBMIT_COOLDOWN_HOURS ago (contributors only),
+ *      with Retry-After and resubmitAfter saying when it can be sent.
  */
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
@@ -16,7 +18,7 @@ import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { canSeePin } from '@/lib/pin-access';
-import { mayResubmit, resubmitBlocked } from '@/lib/pin-feedback';
+import { RESUBMIT_COOLDOWN_HOURS, mayResubmit, resubmitAvailableAt, resubmitBlocked } from '@/lib/pin-feedback';
 
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -32,7 +34,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     const { id } = await params;
     const pin = await prisma.pin.findUnique({
       where: { id },
-      select: { status: true, createdById: true, duplicateOfId: true },
+      select: { status: true, createdById: true, duplicateOfId: true, moderatedAt: true },
     });
     // Pins the caller can't see get the same 404 as missing ones
     if (!pin || !canSeePin(pin, session.user)) {
@@ -45,11 +47,23 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     if (blocked) {
       return NextResponse.json({ error: blocked, status: pin.status }, { status: 409 });
     }
+    const availableAt = resubmitAvailableAt(pin, session.user);
+    if (availableAt) {
+      const waitSeconds = Math.ceil((availableAt.getTime() - Date.now()) / 1000);
+      return NextResponse.json(
+        {
+          error: `You can resubmit this pin ${RESUBMIT_COOLDOWN_HOURS} hours after it was rejected. Use the time to fix what the moderator asked for.`,
+          resubmitAfter: availableAt.toISOString(),
+        },
+        { status: 429, headers: { 'Retry-After': String(Math.max(1, waitSeconds)) } }
+      );
+    }
 
-    // Only if it is still rejected and unmerged: a second tap, another tab or
-    // a moderator acting at the same moment changes nothing
+    // Only if it is still rejected and unmerged, by the same decision that
+    // was checked above: a second tap, another tab or a moderator acting at
+    // the same moment (a new rejection restarts the wait) changes nothing
     const { count } = await prisma.pin.updateMany({
-      where: { id, status: 'REJECTED', duplicateOfId: null },
+      where: { id, status: 'REJECTED', duplicateOfId: null, moderatedAt: pin.moderatedAt },
       data: { status: 'PENDING' },
     });
     if (count === 0) {

@@ -458,6 +458,12 @@ export default function PinDetailPage({ params }: PinDetailProps) {
                         </Button>
                       )}
                     </div>
+                    {pin.resubmitAfter && (
+                      <p className="text-muted-foreground">
+                        You can resubmit it from{' '}
+                        {new Date(pin.resubmitAfter).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="text-muted-foreground">

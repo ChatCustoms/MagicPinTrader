@@ -14,6 +14,9 @@
 // Resubmitting (POST /api/pins/[id]/resubmit) moves REJECTED -> PENDING,
 // for the contributor or staff, if the pin isn't merged. The note stays, so
 // the moderator sees what was asked for; the next decision replaces it.
+// A contributor can resubmit a pin once RESUBMIT_COOLDOWN_HOURS have passed
+// since it was rejected, so a pin can't be sent straight back again and
+// again (each round costs a moderator a review). Staff aren't held to it.
 
 import type { PinStatus } from '@prisma/client';
 import { isStaff, type Viewer } from '@/lib/pin-access';
@@ -47,6 +50,21 @@ export function contributorFeedback(pin: DecidedPin, viewer: Viewer): Contributo
 // Who may resubmit: the contributor or staff
 export function mayResubmit(pin: Pick<DecidedPin, 'createdById'>, viewer: Viewer): boolean {
   return isStaff(viewer) || pin.createdById === viewer.id;
+}
+
+export const RESUBMIT_COOLDOWN_HOURS = 24;
+
+// When a contributor may resubmit this rejected pin, or null if they may now.
+// Counted from the rejection (moderatedAt); a pin rejected without a
+// recorded decision time has no wait. Staff never wait.
+export function resubmitAvailableAt(
+  pin: Pick<DecidedPin, 'moderatedAt'>,
+  viewer: Viewer,
+  now: Date = new Date()
+): Date | null {
+  if (isStaff(viewer) || !pin.moderatedAt) return null;
+  const at = new Date(pin.moderatedAt.getTime() + RESUBMIT_COOLDOWN_HOURS * 60 * 60 * 1000);
+  return at > now ? at : null;
 }
 
 // Why this pin can't be resubmitted now, or null if it can
