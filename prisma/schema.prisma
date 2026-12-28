@@ -46,6 +46,9 @@ model User {
   setCorrections         SetCorrection[]          @relation("CorrectionsSuggested")
   setCorrectionsReviewed SetCorrection[]          @relation("CorrectionsReviewed")
   setChanges             SetChange[]
+  researchEvidence       ResearchEvidence[]       @relation("ResearchEvidenceEntered")
+  researchProposed       ResearchProposal[]       @relation("ResearchProposalsCreated")
+  researchReviewed       ResearchProposal[]       @relation("ResearchProposalsReviewed")
 
   @@index([email])
 }
@@ -119,15 +122,18 @@ model Pin {
   duplicateOf Pin?       @relation("Duplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
   duplicates  Pin[]      @relation("Duplicates")
 
-  photos          Photo[]
-  sets            PinOnSet[]
-  characters      PinOnCharacter[]
-  tags            PinOnTag[]
-  collectionItems CollectionItem[]
-  fingerprints    PinFingerprint[]
-  reports         Report[]
-  offerItems      TradeOfferItem[]
-  coverOf         Set[]            @relation("SetCovers")
+  photos            Photo[]
+  sets              PinOnSet[]
+  characters        PinOnCharacter[]
+  tags              PinOnTag[]
+  collectionItems   CollectionItem[]
+  fingerprints      PinFingerprint[]
+  reports           Report[]
+  offerItems        TradeOfferItem[]
+  coverOf           Set[]              @relation("SetCovers")
+  researchEvidence  ResearchEvidence[]
+  researchProposals ResearchProposal[]
+  evidenceLinks     PinEvidenceLink[]
 
   @@index([releaseYear])
   @@index([isLimitedEdition])
@@ -571,4 +577,214 @@ model TradeMessage {
 
   @@index([offerId, createdAt])
   @@index([senderId])
+}
+
+// ============================================================
+// Historical Pin Discovery Engine (HPDE), Phase 1: catalog enrichment.
+// The research core is src/lib/research/. Nothing here changes a pin by
+// itself: a proposal changes one field only when an admin accepts it.
+// Everything here is level 5 ("everything else") of the lock order in
+// src/lib/pin-lock.ts.
+// ============================================================
+
+// A unit of research work. Leased to one runner at a time; every write a
+// runner makes checks the lease (generation + token + not expired) in the
+// same transaction, so a runner whose lease expired can never overwrite a
+// newer one's progress (src/lib/research/tasks.ts).
+model ResearchTask {
+  id         String             @id @default(cuid())
+  kind       ResearchTaskKind
+  dedupeKey  String             @unique // one task per piece of work, e.g. "gap-scan:catalog"
+  status     ResearchTaskStatus @default(QUEUED)
+  priority   Int                @default(0)
+  cursor     Json               @default("{}") // where the work resumes
+  attempts   Int                @default(0) // failed or interrupted tries since the last completed step
+  nextRunAt  DateTime           @default(now())
+  generation Int                @default(0) // +1 on every claim
+  leaseToken String?
+  leaseUntil DateTime?
+  lastError  String?            @db.Text
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  proposals ResearchProposal[]
+
+  @@index([status, nextRunAt, priority])
+}
+
+enum ResearchTaskKind {
+  GAP_SCAN // a pass over the approved catalog, in id order (recurring)
+}
+
+enum ResearchTaskStatus {
+  QUEUED
+  LEASED
+  PARKED // failed too many times; waits for an admin
+}
+
+// The single runner lease: at most one research run at a time, fenced the
+// same way as tasks (generation + token + expiry)
+model ResearchRunner {
+  id         String    @id // "research"
+  generation Int       @default(0)
+  leaseToken String?
+  leaseUntil DateTime?
+  updatedAt  DateTime  @updatedAt
+}
+
+// One research run (the daily cron, or an admin's "Run one step now")
+model ResearchRun {
+  id               String             @id @default(cuid())
+  trigger          ResearchRunTrigger
+  startedAt        DateTime           @default(now())
+  finishedAt       DateTime?
+  stepsDone        Int                @default(0)
+  proposalsCreated Int                @default(0)
+  stoppedBecause   ResearchRunStop?
+  error            String?            @db.Text
+
+  @@index([startedAt])
+}
+
+enum ResearchRunTrigger {
+  CRON
+  MANUAL
+}
+
+enum ResearchRunStop {
+  BUDGET // time budget used up
+  EMPTY // no task due
+  STEP_LIMIT // the requested number of steps was done
+  BUSY // another run held the runner lease
+  LEASE_LOST // the runner lease was taken over
+  ERROR
+}
+
+// Why a proposal is believed: a reference to catalog data (CATALOG) or a
+// citation an admin typed in (CITATION; never fetched). Kept when a
+// proposal is rejected or superseded.
+model ResearchEvidence {
+  id          String               @id @default(cuid())
+  type        ResearchEvidenceType
+  pinId       String?
+  catalogRef  Json? // CATALOG: the pin fields the rule read, with their values
+  title       String?
+  url         String?              @db.Text
+  excerpt     String?              @db.Text
+  publishedAt DateTime?
+  accessedAt  DateTime?
+  confidence  ResearchConfidence
+  enteredById String?
+  createdAt   DateTime             @default(now())
+
+  pin       Pin?                       @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  enteredBy User?                      @relation("ResearchEvidenceEntered", fields: [enteredById], references: [id], onDelete: SetNull)
+  proposals ResearchProposalEvidence[]
+  pinLinks  PinEvidenceLink[]
+
+  @@index([pinId])
+  @@index([enteredById])
+}
+
+enum ResearchEvidenceType {
+  CATALOG
+  CITATION
+}
+
+enum ResearchConfidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+// A proposed change, waiting for an admin. PIN_FIELD: one field of one pin
+// (`baseValue` is the field as it was when proposed: accepting checks it is
+// still the same). NEW_PIN is reserved for Phase 2 discovery.
+model ResearchProposal {
+  id              String                 @id @default(cuid())
+  kind            ResearchProposalKind
+  pinId           String?
+  field           String?
+  baseValue       Json
+  proposedValue   Json
+  conflict        Boolean                @default(false) // two catalog values disagree; nothing is chosen until an admin decides
+  rule            String? // the rule that made it; null when an admin entered it
+  reason          String                 @db.Text // why it was proposed, for the reviewer
+  confidence      ResearchConfidence
+  dedupeKey       String                 @unique // same pin, field, rule, inputs and values: never proposed twice
+  status          ResearchProposalStatus @default(PENDING)
+  deferUntil      DateTime?
+  createdByTaskId String?
+  createdById     String? // the admin who entered it
+  reviewedById    String?
+  reviewedAt      DateTime?
+  reviewNotes     String?                @db.Text
+  appliedBefore   Json? // the field's value just before an accepted change
+  appliedAfter    Json?
+  supersededById  String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  pin           Pin?                       @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  createdByTask ResearchTask?              @relation(fields: [createdByTaskId], references: [id], onDelete: SetNull)
+  createdBy     User?                      @relation("ResearchProposalsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  reviewedBy    User?                      @relation("ResearchProposalsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  evidence      ResearchProposalEvidence[]
+  pinLinks      PinEvidenceLink[]
+
+  @@index([status, kind, createdAt])
+  @@index([pinId, field, status])
+  @@index([createdByTaskId])
+  @@index([createdById])
+  @@index([reviewedById])
+}
+
+enum ResearchProposalKind {
+  PIN_FIELD
+  NEW_PIN // Phase 2
+}
+
+enum ResearchProposalStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  DEFERRED // back to PENDING on `deferUntil`
+  NEEDS_RESEARCH
+  STALE // the pin changed since it was proposed
+  SUPERSEDED // another proposal for the same field was accepted
+}
+
+model ResearchProposalEvidence {
+  proposalId String
+  evidenceId String
+  role       ResearchEvidenceRole @default(SUPPORTS)
+
+  proposal ResearchProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  evidence ResearchEvidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+
+  @@id([proposalId, evidenceId])
+  @@index([evidenceId])
+}
+
+enum ResearchEvidenceRole {
+  SUPPORTS
+  CONFLICTS
+}
+
+// Provenance of an accepted change: which evidence backs which field of a pin
+model PinEvidenceLink {
+  id         String   @id @default(cuid())
+  pinId      String
+  evidenceId String
+  field      String
+  proposalId String?
+  createdAt  DateTime @default(now())
+
+  pin      Pin               @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  evidence ResearchEvidence  @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  proposal ResearchProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@unique([pinId, evidenceId, field])
+  @@index([evidenceId])
+  @@index([proposalId])
 }

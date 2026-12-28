@@ -36,12 +36,13 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportsQueue } from '@/components/moderation/reports-queue';
 import { SetsQueue } from '@/components/moderation/sets-queue';
+import { ResearchTab } from '@/components/research/research-tab';
 import { BulkBar } from '@/components/moderation/bulk-bar';
 import { PossibleDuplicates } from '@/components/moderation/possible-duplicates';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
-import { CheckCircle, XCircle, Clock, User, Calendar, Flag, Layers } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, User, Calendar, Flag, Layers, FlaskConical } from 'lucide-react';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -101,7 +102,7 @@ export default function ModerationPage() {
    */
   const [pins, setPins] = useState<Pin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports' | 'sets'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports' | 'sets' | 'research'>('pending');
   const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
   // Names typed for "Unnamed pin" submissions, sent along when approving
   const [names, setNames] = useState<{ [key: string]: string }>({});
@@ -160,7 +161,7 @@ export default function ModerationPage() {
     if (role !== 'MODERATOR' && role !== 'ADMIN') return;
 
     // Fetch pins for the active tab (convert to uppercase for API)
-    if (activeTab !== 'reports' && activeTab !== 'sets') fetchPins(activeTab.toUpperCase());
+    if (activeTab !== 'reports' && activeTab !== 'sets' && activeTab !== 'research') fetchPins(activeTab.toUpperCase());
     // Depends on the role, not the session object: that is replaced whenever
     // the window regains focus, which would reload the list and lose the selection
   }, [activeTab, role, status]);
@@ -458,7 +459,20 @@ export default function ModerationPage() {
             <Layers className="h-4 w-4" />
             Sets
           </TabsTrigger>
+          {/* RESEARCH TAB - Catalog enrichment proposals (admins only; the API checks too) */}
+          {role === 'ADMIN' && (
+            <TabsTrigger value="research" className="flex items-center gap-2">
+              <FlaskConical className="h-4 w-4" />
+              Research
+            </TabsTrigger>
+          )}
         </TabsList>
+
+        {activeTab === 'research' && role === 'ADMIN' && (
+          <TabsContent value="research" className="mt-6">
+            <ResearchTab />
+          </TabsContent>
+        )}
 
         {activeTab === 'sets' && (
           <TabsContent value="sets" className="mt-6">
@@ -475,7 +489,7 @@ export default function ModerationPage() {
         {/* ==========================================
             TAB CONTENT - Pin Cards
             ========================================== */}
-        {activeTab !== 'reports' && activeTab !== 'sets' && (
+        {activeTab !== 'reports' && activeTab !== 'sets' && activeTab !== 'research' && (
         <TabsContent value={activeTab} className="space-y-4 mt-6">
 
           {pendingPins.length > 0 && (
