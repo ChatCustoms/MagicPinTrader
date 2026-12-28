@@ -45,7 +45,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ message: 'User deleted' });
   } catch (error) {
     if (error instanceof DeleteUserError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
     logError('[USERS] Error deleting user', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

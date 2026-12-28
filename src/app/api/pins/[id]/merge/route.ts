@@ -1,6 +1,7 @@
 /**
  * POST /api/pins/[id]/merge - merge this pin into another (staff only)
- * Body: { intoPinId } - the pin to keep. See src/lib/merge-pins.ts.
+ * Body: { intoPinId, confirmPhotosPublic? } - the pin to keep. See src/lib/merge-pins.ts.
+ * 409 with code "CONFIRM_PHOTOS" asks for confirmPhotosPublic: true.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -9,7 +10,7 @@ import { logError } from '@/lib/log';
 import { isStaff } from '@/lib/pin-access';
 import { mergePins, MergeError } from '@/lib/merge-pins';
 
-const bodySchema = z.object({ intoPinId: z.string().min(1).max(100) });
+const bodySchema = z.object({ intoPinId: z.string().min(1).max(100), confirmPhotosPublic: z.boolean().optional() });
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -27,11 +28,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const { id } = await params;
-    const result = await mergePins(id, parsed.data.intoPinId, session.user.id);
+    const result = await mergePins(id, parsed.data.intoPinId, session.user.id, {
+      confirmPhotosPublic: parsed.data.confirmPhotosPublic,
+    });
     return NextResponse.json({ message: `Merged into ${result.keep.title}`, ...result });
   } catch (error) {
     if (error instanceof MergeError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: error.message, ...(error.code && { code: error.code }) }, { status: error.status });
     }
     logError('Error merging pins', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

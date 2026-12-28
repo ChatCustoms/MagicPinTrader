@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { AdminGuardError, lockAdminMembership, otherAdmins, requireCurrentAdmin } from '@/lib/admin-guard';
+import { TRY_AGAIN, isLockConflict, lockedTransaction } from '@/lib/pin-lock';
 import { z } from 'zod';
 import { logError } from '@/lib/log';
 
@@ -49,18 +50,29 @@ export async function PATCH(
       );
     }
 
-    const updatedUser = await prisma.user.update({
-      where: { id: userId },
-      data: { role },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        profileImage: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    // One admin-changing operation at a time (admin-guard.ts): the caller must
+    // still be an admin, and an admin is only demoted if another remains
+    const updatedUser = await lockedTransaction(async (tx) => {
+      await lockAdminMembership(tx);
+      await requireCurrentAdmin(tx, session.user.id, 'Forbidden - Only admins can change user roles');
+      const target = await tx.user.findUnique({ where: { id: userId }, select: { role: true } });
+      if (!target) throw new AdminGuardError('User not found', 404);
+      if (target.role === 'ADMIN' && role !== 'ADMIN' && (await otherAdmins(tx, userId)) === 0) {
+        throw new AdminGuardError('The last admin cannot be demoted', 400);
+      }
+      return tx.user.update({
+        where: { id: userId },
+        data: { role },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          profileImage: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
     });
 
     return NextResponse.json({
@@ -68,6 +80,12 @@ export async function PATCH(
       user: updatedUser,
     });
   } catch (error) {
+    if (error instanceof AdminGuardError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (isLockConflict(error)) {
+      return NextResponse.json({ error: TRY_AGAIN }, { status: 409 });
+    }
     logError('[USERS] Error updating user role', error);
 
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {

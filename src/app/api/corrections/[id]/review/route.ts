@@ -15,8 +15,17 @@ import { approvedNameTaken, isUniqueViolation, pinLinks, SetSubmissionError } fr
 import { describe, recordChange, snapshotOf } from '@/lib/set-history';
 import { asSnapshot, checkPublicPins, mergeCorrection } from '@/lib/set-corrections';
 import { logError } from '@/lib/log';
+import { TRY_AGAIN, isLockConflict, lockPins, lockSets, lockUsers, lockedTransaction, type Tx } from '@/lib/pin-lock';
 
 const TAKEN = 'Another published set already has the suggested name.';
+
+// The reviewer's own user row (FOR KEY SHARE), before the correction that
+// will point at them is written; gone means their account was just deleted
+async function lockReviewer(tx: Tx, reviewerId: string) {
+  if ((await lockUsers(tx, [reviewerId], 'key share')).length === 0) {
+    throw new SetSubmissionError('Your account no longer exists', 401);
+  }
+}
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
@@ -42,7 +51,10 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     const decided = { status: action === 'ACCEPT' ? ('ACCEPTED' as const) : ('REJECTED' as const), reviewedById: session.user.id, reviewedAt: new Date(), reviewNotes: notes || null };
 
     if (action === 'REJECT') {
-      const { count } = await prisma.setCorrection.updateMany({ where: { id, status: 'PENDING' }, data: decided });
+      const count = await lockedTransaction(async (tx) => {
+        await lockReviewer(tx, session.user.id); // user (level 4) before the correction (level 6)
+        return (await tx.setCorrection.updateMany({ where: { id, status: 'PENDING' }, data: decided })).count;
+      });
       if (count === 0) return NextResponse.json({ error: 'This suggestion was already decided.' }, { status: 409 });
       return NextResponse.json({ id, status: 'REJECTED' });
     }
@@ -64,7 +76,20 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     }
     const details = await describe(current, result);
 
-    await prisma.$transaction(async (tx) => {
+    // Locks in the order in pin-lock.ts: the pins the set has and gets (and
+    // both covers), then the set, then the reviewer, and only then the
+    // correction. (Taking them the other way round could deadlock with an
+    // account deletion, which locks pins, then sets, then the user.)
+    await lockedTransaction(async (tx) => {
+      const [links, setNow] = await Promise.all([
+        tx.pinOnSet.findMany({ where: { setId: correction.setId }, select: { pinId: true } }),
+        tx.set.findUnique({ where: { id: correction.setId }, select: { coverPinId: true } }),
+      ]);
+      const touched = [...links.map((l) => l.pinId), ...result.pinIds, ...waiting, setNow?.coverPinId, result.coverPinId];
+      await lockPins(tx, touched.filter((pid): pid is string => Boolean(pid)), 'share');
+      await lockSets(tx, [correction.setId], 'update');
+      await lockReviewer(tx, session.user.id);
+
       const { count } = await tx.setCorrection.updateMany({ where: { id, status: 'PENDING' }, data: decided });
       if (count === 0) throw new SetSubmissionError('This suggestion was already decided.', 409);
       await tx.pinOnSet.deleteMany({ where: { setId: correction.setId } });
@@ -88,6 +113,9 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     }
     if (isUniqueViolation(error)) {
       return NextResponse.json({ error: TAKEN }, { status: 409 });
+    }
+    if (isLockConflict(error)) {
+      return NextResponse.json({ error: TRY_AGAIN }, { status: 409 });
     }
     logError('Error reviewing a set fix', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

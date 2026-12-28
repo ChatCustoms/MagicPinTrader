@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import type { Prisma, TradeOfferSide, TradeOfferStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { TRY_AGAIN, isLockConflict, lockUsers, lockedTransaction } from '@/lib/pin-lock';
 import { presentTrader, traderSelect, type TraderRow } from '@/lib/trader';
 
 export class OfferError extends Error {
@@ -370,15 +371,28 @@ function withTraders<T extends { fromUser: TraderRow; toUser: TraderRow }>(offer
   return { ...offer, fromUser: presentTrader(offer.fromUser), toUser: presentTrader(offer.toUser) };
 }
 
+// The sender's user row is locked (FOR KEY SHARE) before the offer is
+// touched: level 4 before level 5 in pin-lock.ts. A message row points at
+// both the offer and the sender, and Postgres would otherwise take those two
+// locks in an order nobody controls; if the sender's account was being
+// deleted at that moment (the deletion holds their user row and then deletes
+// their offers), the two could deadlock. Now the message waits for the
+// deletion and then finds the account gone, or the deletion waits for it.
 export async function addMessage(me: string, offerId: string, body: string) {
-  const offer = await prisma.tradeOffer.findUnique({ where: { id: offerId }, select: { fromUserId: true, toUserId: true, status: true } });
-  if (!offer || (offer.fromUserId !== me && offer.toUserId !== me)) throw new OfferError('Offer not found', 404);
-  if (offer.status === 'DECLINED' || offer.status === 'CANCELLED') throw new OfferError('This offer is closed');
-  const [message] = await prisma.$transaction([
-    prisma.tradeMessage.create({ data: { offerId, senderId: me, body }, select: { id: true } }),
-    prisma.tradeOffer.update({ where: { id: offerId }, data: { updatedAt: new Date() } }),
-  ]);
-  return message;
+  try {
+    return await lockedTransaction(async (tx) => {
+      if ((await lockUsers(tx, [me], 'key share')).length === 0) throw new OfferError('Your account no longer exists', 401);
+      const offer = await tx.tradeOffer.findUnique({ where: { id: offerId }, select: { fromUserId: true, toUserId: true, status: true } });
+      if (!offer || (offer.fromUserId !== me && offer.toUserId !== me)) throw new OfferError('Offer not found', 404);
+      if (offer.status === 'DECLINED' || offer.status === 'CANCELLED') throw new OfferError('This offer is closed');
+      const message = await tx.tradeMessage.create({ data: { offerId, senderId: me, body }, select: { id: true } });
+      await tx.tradeOffer.update({ where: { id: offerId }, data: { updatedAt: new Date() } });
+      return message;
+    });
+  } catch (error) {
+    if (isLockConflict(error)) throw new OfferError(TRY_AGAIN, 409);
+    throw error;
+  }
 }
 
 // Number of offers waiting for this user to act (shown on the Trade tab)

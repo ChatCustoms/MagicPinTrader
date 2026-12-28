@@ -35,12 +35,24 @@ export function PossibleDuplicates({ pinId, pinTitle, onMerged }: Props) {
   const merge = async (keep: SimilarPin['pin']) => {
     setBusy(true);
     try {
-      const res = await fetch(`/api/pins/${pinId}/merge`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ intoPinId: keep.id }),
-      });
-      const data = await res.json().catch(() => ({}));
+      const send = (confirmPhotosPublic: boolean) =>
+        fetch(`/api/pins/${pinId}/merge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ intoPinId: keep.id, ...(confirmPhotosPublic && { confirmPhotosPublic: true }) }),
+        });
+      let res = await send(false);
+      let data = await res.json().catch(() => ({}));
+      // The duplicate isn't approved: its photos would become public
+      if (res.status === 409 && data.code === 'CONFIRM_PHOTOS') {
+        if (!window.confirm(`${data.error}\n\nShow the photos publicly and merge?`)) {
+          setBusy(false);
+          setConfirming(null);
+          return;
+        }
+        res = await send(true);
+        data = await res.json().catch(() => ({}));
+      }
       if (!res.ok) throw new Error(data.error || 'Could not merge');
       toast.success(`Merged “${pinTitle}” into “${keep.title}”`);
       onMerged();

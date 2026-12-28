@@ -7,7 +7,7 @@ import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { compare } from 'bcryptjs';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
-import { deleteUserAccount, DeleteUserError, longestStandingAdmin } from '@/lib/delete-user';
+import { deleteUserAccount, DeleteUserError } from '@/lib/delete-user';
 
 const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
@@ -159,17 +159,14 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Incorrect password' }, { status: 400 });
     }
 
-    const newOwner = await longestStandingAdmin(session.user.id);
-    if (!newOwner) {
-      return NextResponse.json({ error: 'The last admin cannot be deleted' }, { status: 400 });
-    }
-
-    const files = await deleteUserAccount(session.user.id, newOwner);
+    // Their catalog pins go to the longest-standing other admin, chosen (and
+    // the last-admin rule checked) under the admin lock inside the deletion
+    const files = await deleteUserAccount(session.user.id, null);
     deleteFilesLater(files);
     return NextResponse.json({ message: 'Your account has been deleted' });
   } catch (error) {
     if (error instanceof DeleteUserError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
     logError('Error deleting own account', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

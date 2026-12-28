@@ -32,6 +32,15 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
   const [searching, setSearching] = useState(false);
   const [keep, setKeep] = useState<Candidate | null>(null);
   const [busy, setBusy] = useState(false);
+  // The server asked to confirm that the duplicate's photos may become public
+  const [photoQuestion, setPhotoQuestion] = useState<string | null>(null);
+  const [photosConfirmed, setPhotosConfirmed] = useState(false);
+
+  const pickKeep = (c: Candidate | null) => {
+    setKeep(c);
+    setPhotoQuestion(null);
+    setPhotosConfirmed(false);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -55,7 +64,7 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
 
   const close = (o: boolean) => {
     if (busy) return;
-    if (!o) setKeep(null);
+    if (!o) pickKeep(null);
     onOpenChange(o);
   };
 
@@ -66,14 +75,18 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
       const res = await fetch(`/api/pins/${pin.id}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ intoPinId: keep.id }),
+        body: JSON.stringify({ intoPinId: keep.id, ...(photosConfirmed && { confirmPhotosPublic: true }) }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.code === 'CONFIRM_PHOTOS') {
+        setPhotoQuestion(data.error);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Could not merge the pins');
       toast.success(
         `Merged into ${data.keep.title}: ${data.movedItems} collection entr${data.movedItems === 1 ? 'y' : 'ies'} and ${data.movedPhotos} photo(s) moved`
       );
-      setKeep(null);
+      pickKeep(null);
       onOpenChange(false);
       onMerged(data.keep);
     } catch (error) {
@@ -103,7 +116,7 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
                 <p className="text-sm text-muted-foreground">No pins found.</p>
               )}
               {shown.map((c) => (
-                <button key={c.id} type="button" onClick={() => setKeep(c)}
+                <button key={c.id} type="button" onClick={() => pickKeep(c)}
                   className="flex w-full items-center gap-3 rounded-md border border-border p-2 text-left text-sm hover:bg-muted">
                   {c.photos[0] ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -133,6 +146,13 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
               <li>Photos, matching fingerprints and set links move to it too.</li>
               <li>“{pin.title}” is hidden; old links lead to the kept pin. Its open reports are resolved.</li>
             </ul>
+            {photoQuestion && (
+              <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
+                <input type="checkbox" className="mt-1" checked={photosConfirmed}
+                  onChange={(e) => setPhotosConfirmed(e.target.checked)} />
+                <span>{photoQuestion} Tick to confirm the photos may be shown publicly.</span>
+              </label>
+            )}
             <p className="font-medium text-red-600">This can&apos;t be undone.</p>
           </div>
         )}
@@ -140,8 +160,8 @@ export function MergePinDialog({ open, onOpenChange, pin, initialSearch, onMerge
         <DialogFooter>
           {keep ? (
             <>
-              <Button type="button" variant="outline" onClick={() => setKeep(null)} disabled={busy}>Back</Button>
-              <Button type="button" onClick={merge} disabled={busy} className="bg-red-600 text-white hover:bg-red-700">
+              <Button type="button" variant="outline" onClick={() => pickKeep(null)} disabled={busy}>Back</Button>
+              <Button type="button" onClick={merge} disabled={busy || (photoQuestion !== null && !photosConfirmed)} className="bg-red-600 text-white hover:bg-red-700">
                 {busy ? 'Merging…' : 'Merge'}
               </Button>
             </>

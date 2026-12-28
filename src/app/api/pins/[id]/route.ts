@@ -11,6 +11,7 @@ import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
+import { PinConflict, TRY_AGAIN, isLockConflict, lockPins, lockSets, lockedTransaction } from '@/lib/pin-lock';
 import { contributorFeedback, mayResubmit, resubmitAvailableAt, resubmitBlocked } from '@/lib/pin-feedback';
 
 interface RouteParams {
@@ -268,63 +269,81 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
 }
 
 // DELETE /api/pins/[id] - Delete pin
+//
+// Locked in the order in pin-lock.ts: the pin (with any pins merged into it,
+// whose link to it the delete clears), then the sets using it as a cover
+// (cleared too), and only then are the caller's items and the pin deleted.
+// Everything is checked again under the locks, so a merge or a new
+// collector arriving at the same moment is either waited for or refused.
 export async function DELETE(req: NextRequest, context: RouteParams) {
   try {
     const session = await auth();
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const user = session.user;
 
     const { id } = await context.params;
 
-    // Check if pin exists and user has permission
-    const existingPin = await prisma.pin.findUnique({
-      where: { id },
+    const outcome = await lockedTransaction(async (tx) => {
+      const mergedInto = async () =>
+        (await tx.pin.findMany({ where: { duplicateOfId: id }, select: { id: true } })).map((p) => p.id);
+      const chain = await mergedInto();
+      const locked = await lockPins(tx, [id, ...chain], 'update');
+      if (!locked.some((p) => p.id === id)) return { status: 404 as const, error: 'Pin not found' };
+      if ((await mergedInto()).some((m) => !locked.some((p) => p.id === m))) {
+        throw new PinConflict(TRY_AGAIN); // merged into just before the lock
+      }
+
+      // Check if pin exists and user has permission
+      const existingPin = await tx.pin.findUnique({ where: { id } });
+      if (!existingPin || !canSeePin(existingPin, user)) {
+        return { status: 404 as const, error: 'Pin not found' };
+      }
+
+      // Submitters may withdraw their own pin until it is approved; after that
+      // only admins may delete catalog pins
+      const isSubmitter = existingPin.createdById === user.id;
+      const allowed = user.role === 'ADMIN' || (isSubmitter && existingPin.status !== 'APPROVED');
+      if (!allowed) {
+        return { status: 403 as const, error: 'Forbidden' };
+      }
+
+      // Never delete other people's collection items along with a catalog pin
+      const othersItems = await tx.collectionItem.count({
+        where: { pinId: id, userId: { not: user.id } },
+      });
+      if (othersItems > 0) {
+        return { status: 409 as const, error: 'Other collectors have this pin. Merge it into another pin instead of deleting it.' };
+      }
+
+      // Files to remove from Cloudinary once the records are gone
+      const [photos, ownItems, covers] = await Promise.all([
+        tx.photo.findMany({ where: { pinId: id }, select: { url: true } }),
+        tx.collectionItem.findMany({ where: { pinId: id, userId: user.id }, select: { photoUrl: true } }),
+        tx.set.findMany({ where: { coverPinId: id }, select: { id: true } }),
+      ]);
+      await lockSets(tx, covers.map((c) => c.id), 'no key update');
+
+      // The caller's own copies go with it (photos, sets, fingerprints cascade)
+      await tx.collectionItem.deleteMany({ where: { pinId: id, userId: user.id } });
+      await tx.pin.delete({ where: { id } });
+      return { status: 200 as const, files: [...photos.map((p) => p.url), ...ownItems.map((i) => i.photoUrl)] };
     });
 
-    if (!existingPin) {
-      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    if (outcome.status !== 200) {
+      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
     }
-
-    if (!canSeePin(existingPin, session.user)) {
-      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
-    }
-
-    // Submitters may withdraw their own pin until it is approved; after that
-    // only admins may delete catalog pins
-    const isSubmitter = existingPin.createdById === session.user.id;
-    const allowed =
-      session.user.role === 'ADMIN' || (isSubmitter && existingPin.status !== 'APPROVED');
-    if (!allowed) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-
-    // Never delete other people's collection items along with a catalog pin
-    const othersItems = await prisma.collectionItem.count({
-      where: { pinId: id, userId: { not: session.user.id } },
-    });
-    if (othersItems > 0) {
-      return NextResponse.json(
-        { error: 'Other collectors have this pin. Merge it into another pin instead of deleting it.' },
-        { status: 409 }
-      );
-    }
-
-    // Files to remove from Cloudinary once the records are gone
-    const [photos, ownItems] = await Promise.all([
-      prisma.photo.findMany({ where: { pinId: id }, select: { url: true } }),
-      prisma.collectionItem.findMany({ where: { pinId: id, userId: session.user.id }, select: { photoUrl: true } }),
-    ]);
-
-    // The caller's own copies go with it (photos, sets, fingerprints cascade)
-    await prisma.$transaction([
-      prisma.collectionItem.deleteMany({ where: { pinId: id, userId: session.user.id } }),
-      prisma.pin.delete({ where: { id } }),
-    ]);
-    deleteFilesLater([...photos.map((p) => p.url), ...ownItems.map((i) => i.photoUrl)]);
+    deleteFilesLater(outcome.files);
 
     return NextResponse.json({ message: 'Pin deleted successfully' });
   } catch (error) {
+    if (error instanceof PinConflict) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (isLockConflict(error)) {
+      return NextResponse.json({ error: TRY_AGAIN }, { status: 409 });
+    }
     logError('Error deleting pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
