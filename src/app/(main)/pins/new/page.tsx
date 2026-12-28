@@ -52,8 +52,9 @@ export default function NewPinPage() {
   const [suggestions, setSuggestions] = useState<PinSuggestion[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [similarPins, setSimilarPins] = useState<any[]>([]);
-  // Whether the submitter owns this pin or only wants it
-  const [kind, setKind] = useState<'OWNED' | 'WISHLIST'>('OWNED');
+  // Whether the submitter owns this pin, only wants it, or is only adding it
+  // to the catalog (CATALOG: no copy goes to their collection or wishlist)
+  const [kind, setKind] = useState<'OWNED' | 'WISHLIST' | 'CATALOG'>('OWNED');
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -114,7 +115,7 @@ export default function NewPinPage() {
         editionSize: formData.editionSize ? parseInt(formData.editionSize) : undefined,
         manufacturer: formData.manufacturer || undefined,
         photoUrls: photos.length > 0 ? photos : undefined,
-        item: { kind },
+        ...(kind === 'CATALOG' ? { catalogOnly: true } : { item: { kind } }),
         confirmNotDuplicate: confirmNotDuplicate || undefined,
       };
 
@@ -393,7 +394,7 @@ export default function NewPinPage() {
             {/* Own it or want it */}
             <div className="space-y-2">
               <Label className="text-card-foreground font-semibold">This pin is</Label>
-              <div className="flex gap-4 text-sm">
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="radio" name="kind" checked={kind === 'OWNED'} onChange={() => setKind('OWNED')} />
                   In my collection
@@ -402,7 +403,16 @@ export default function NewPinPage() {
                   <input type="radio" name="kind" checked={kind === 'WISHLIST'} onChange={() => setKind('WISHLIST')} />
                   On my wishlist
                 </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="kind" checked={kind === 'CATALOG'} onChange={() => setKind('CATALOG')} />
+                  Catalog only
+                </label>
               </div>
+              {kind === 'CATALOG' && (
+                <p className="text-xs text-muted-foreground">
+                  The pin is submitted to the catalog without adding it to your collection or wishlist. You can add it later from its page.
+                </p>
+              )}
             </div>
 
             {/* Actions */}

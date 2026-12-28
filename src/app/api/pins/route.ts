@@ -520,7 +520,9 @@ export async function POST(req: NextRequest) {
     const { collectionItems, ...created } = pin;
     return NextResponse.json({
       pin: { ...pinFor(created, session.user), myItems: collectionItems },
-      message: 'Pin submitted for moderation and added to your collection.',
+      message: data.catalogOnly
+        ? 'Pin submitted for moderation. It was not added to your collection or wishlist.'
+        : `Pin submitted for moderation and added to your ${item.kind === 'WISHLIST' ? 'wishlist' : 'collection'}.`,
     }, { status: 201 });
   } catch (error) {
     if (error instanceof SetSubmissionError) {
