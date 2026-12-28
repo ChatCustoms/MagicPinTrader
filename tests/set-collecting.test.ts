@@ -48,7 +48,7 @@ describe('collecting from a set', async () => {
     await give(bob.id, d.id, 'WISHLIST');
     const before = await prisma.collectionItem.findMany({ where: { userId: bob.id } });
     const r = await (await bulk('WISHLIST', [a.id, b.id, c.id, d.id])).json();
-    expect(r).toEqual({ added: 2, already: 1, owned: 1, unavailable: 0 });
+    expect(r).toEqual({ added: 2, already: 1, owned: 1, unavailable: 0, merged: 0, redirects: [] });
     expect(await kindsOf(bob.id, c.id)).toEqual(['OWNED']);
     const after = await prisma.collectionItem.findMany({ where: { userId: bob.id } });
     for (const item of before) expect(after).toContainEqual(item); // untouched

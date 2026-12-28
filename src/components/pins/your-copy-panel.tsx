@@ -58,8 +58,10 @@ export function YourCopyPanel({ pinId, pinApproved, items, onChanged }: Props) {
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true);
     try {
-      await action();
-      toast.success(success);
+      const result = await action();
+      // The pin had just been merged into another: that one was added instead
+      const merged = (result as { mergedFrom?: string } | undefined)?.mergedFrom;
+      toast.success(merged ? `${success}: this pin was merged into another, so that one was added` : success);
       onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Something went wrong');
@@ -75,8 +77,9 @@ export function YourCopyPanel({ pinId, pinApproved, items, onChanged }: Props) {
   // Wishlist -> owned: add the owned copy, then drop the wish
   const gotIt = () =>
     run(async () => {
-      await send('/api/collection', 'POST', { pinId, kind: 'OWNED' });
+      const added = await send('/api/collection', 'POST', { pinId, kind: 'OWNED' });
       if (wished) await send(`/api/collection/${wished.id}`, 'DELETE');
+      return added;
     }, 'Moved to your collection');
 
   const remove = (item: Item, label: string) => {

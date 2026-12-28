@@ -15,7 +15,7 @@ import { approvedNameTaken, isUniqueViolation, pinLinks, SetSubmissionError } fr
 import { describe, recordChange, snapshotOf } from '@/lib/set-history';
 import { asSnapshot, checkPublicPins, mergeCorrection } from '@/lib/set-corrections';
 import { logError } from '@/lib/log';
-import { TRY_AGAIN, isLockConflict, lockPins, lockSets, lockUsers, lockedTransaction, type Tx } from '@/lib/pin-lock';
+import { RetryAttach, TRY_AGAIN, isLockConflict, lockPins, lockSets, lockUsers, lockedTransaction, retryTransaction, type Tx } from '@/lib/pin-lock';
 
 const TAKEN = 'Another published set already has the suggested name.';
 
@@ -74,21 +74,41 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     if (result.name !== current.name && (await approvedNameTaken(result.name, correction.setId))) {
       return NextResponse.json({ error: TAKEN }, { status: 409 });
     }
-    const details = await describe(current, result);
 
     // Locks in the order in pin-lock.ts: the pins the set has and gets (and
     // both covers), then the set, then the reviewer, and only then the
     // correction. (Taking them the other way round could deadlock with an
-    // account deletion, which locks pins, then sets, then the user.)
-    await lockedTransaction(async (tx) => {
+    // account deletion, which locks pins, then sets, then the user.) The fix
+    // is then worked out again on the set as it is now, and checked again;
+    // if the set's pins changed between reading and locking, start again once.
+    await retryTransaction(2, (e) => e instanceof RetryAttach, (attempt) => lockedTransaction(async (tx) => {
       const [links, setNow] = await Promise.all([
         tx.pinOnSet.findMany({ where: { setId: correction.setId }, select: { pinId: true } }),
         tx.set.findUnique({ where: { id: correction.setId }, select: { coverPinId: true } }),
       ]);
       const touched = [...links.map((l) => l.pinId), ...result.pinIds, ...waiting, setNow?.coverPinId, result.coverPinId];
-      await lockPins(tx, touched.filter((pid): pid is string => Boolean(pid)), 'share');
+      const locked = new Set(
+        (await lockPins(tx, touched.filter((pid): pid is string => Boolean(pid)), 'share')).map((p) => p.id)
+      );
       await lockSets(tx, [correction.setId], 'update');
       await lockReviewer(tx, session.user.id);
+
+      const setLocked = await tx.set.findUnique({ where: { id: correction.setId }, select: { status: true } });
+      if (setLocked?.status !== 'APPROVED') {
+        throw new SetSubmissionError('The set is no longer published, so the fix can’t be applied. Decline it instead.', 409);
+      }
+      const currentNow = (await snapshotOf(correction.setId, tx, { publicOnly: true }))!;
+      const { result: resultNow } = mergeCorrection(asSnapshot(correction.base), asSnapshot(correction.proposed), currentNow);
+      const allNow = (await snapshotOf(correction.setId, tx))!;
+      const waitingNow = allNow.pinIds.filter((pid) => !currentNow.pinIds.includes(pid) && !resultNow.pinIds.includes(pid));
+      const needed = [...allNow.pinIds, ...resultNow.pinIds, allNow.coverPinId, resultNow.coverPinId];
+      if (needed.some((pid) => pid && !locked.has(pid))) {
+        if (attempt === 2) throw new SetSubmissionError(TRY_AGAIN, 409);
+        throw new RetryAttach();
+      }
+      if (resultNow.pinIds.length === 0) throw new SetSubmissionError('The set would have no pins left.', 400);
+      await checkPublicPins(resultNow.pinIds, tx);
+      const details = await describe(currentNow, resultNow, tx);
 
       const { count } = await tx.setCorrection.updateMany({ where: { id, status: 'PENDING' }, data: decided });
       if (count === 0) throw new SetSubmissionError('This suggestion was already decided.', 409);
@@ -96,16 +116,16 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       await tx.set.update({
         where: { id: correction.setId },
         data: {
-          name: result.name,
-          year: result.year,
-          category: result.category,
-          notes: result.notes,
-          coverPinId: result.coverPinId,
-          pins: { create: pinLinks([...result.pinIds, ...waiting]) },
+          name: resultNow.name,
+          year: resultNow.year,
+          category: resultNow.category,
+          notes: resultNow.notes,
+          coverPinId: resultNow.coverPinId,
+          pins: { create: pinLinks([...resultNow.pinIds, ...waitingNow]) },
         },
       });
       await recordChange(tx, { setId: correction.setId, actorId: session.user.id, kind: 'CORRECTION_ACCEPTED', details, correctionId: id });
-    });
+    }));
     return NextResponse.json({ id, status: 'ACCEPTED' });
   } catch (error) {
     if (error instanceof SetSubmissionError) {

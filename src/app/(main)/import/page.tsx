@@ -217,12 +217,14 @@ export default function AddManyPage() {
           body: JSON.stringify({ pinId: row.pinId, kind: row.kind }),
         });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 409) {
+        // 409 also means "try again" (someone changed the pin at that moment)
+        if (res.status === 409 && /already/i.test(data.error ?? '')) {
           update(row.key, { status: 'done', message: 'Was already in your collection' });
           return;
         }
         if (!res.ok) throw new Error(data.error || 'Could not add it to your collection');
-        update(row.key, { status: 'done', message: row.kind === 'WISHLIST' ? 'Added to your wishlist' : 'Added to your collection' });
+        const place = row.kind === 'WISHLIST' ? 'Added to your wishlist' : 'Added to your collection';
+        update(row.key, { status: 'done', message: data.mergedFrom ? `${place} (as the pin it was merged into)` : place });
         return;
       }
 

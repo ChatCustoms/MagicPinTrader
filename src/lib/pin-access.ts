@@ -31,6 +31,7 @@ export function canSeePin(pin: CatalogPin, viewer: Viewer): boolean {
 }
 
 export function canEditPin(pin: CatalogPin, viewer: Viewer): boolean {
+  if (pin.duplicateOfId) return false; // a merged pin is only a record: edit the pin kept
   if (isStaff(viewer)) return true;
   return pin.createdById === viewer.id && pin.status !== 'APPROVED';
 }

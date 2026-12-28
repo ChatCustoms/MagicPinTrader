@@ -17,7 +17,7 @@
 import { z } from 'zod';
 import type { Prisma, TradeOfferSide, TradeOfferStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { TRY_AGAIN, isLockConflict, lockUsers, lockedTransaction } from '@/lib/pin-lock';
+import { RetryAttach, TRY_AGAIN, isLockConflict, lockPins, lockUsers, lockedTransaction, retryTransaction } from '@/lib/pin-lock';
 import { presentTrader, traderSelect, type TraderRow } from '@/lib/trader';
 
 export class OfferError extends Error {
@@ -110,9 +110,22 @@ async function syncListingStatuses(tx: Tx, userId: string, pins: string[]) {
 export async function createOffer(me: string, input: CreateOfferInput) {
   if (input.toUserId === me) throw new OfferError("You can't make an offer to yourself");
 
-  return prisma.$transaction(async (tx) => {
-    const to = await tx.user.findUnique({ where: { id: input.toUserId }, select: { id: true } });
-    if (!to) throw new OfferError('That trader was not found', 404);
+  // Lock order (src/lib/pin-lock.ts): the pins on both sides first, shared,
+  // so a moderator can't merge or remove one while the offer is being made;
+  // then both traders (key share, so neither account can be deleted until
+  // the offer is saved), before the offer being countered is changed. A
+  // deletion takes the user first and the offers after; taking the user only
+  // at the insert, after changing the countered offer, could deadlock with it.
+  return lockedTransaction(async (tx) => {
+    const pins = await lockPins(tx, [...input.givePinIds, ...input.getPinIds], 'share');
+    if (pins.some((p) => p.duplicateOfId !== null)) {
+      throw new OfferError('One of these pins was just merged into another pin. Reload and try again.', 409);
+    }
+
+    const users = await lockUsers(tx, [me, input.toUserId], 'key share');
+    if (!users.includes(me)) throw new OfferError('Your account no longer exists', 401);
+    if (!users.includes(input.toUserId)) throw new OfferError('That trader was not found', 404);
+    const to = { id: input.toUserId };
 
     const open = await tx.tradeOffer.count({ where: { fromUserId: me, toUserId: to.id, status: 'PENDING' } });
     if (open >= MAX_OPEN_OFFERS_TO_ONE_PERSON) {
@@ -174,6 +187,9 @@ export async function createOffer(me: string, input: CreateOfferInput) {
       select: { id: true },
     });
     return offer;
+  }).catch((error) => {
+    if (isLockConflict(error)) throw new OfferError(TRY_AGAIN, 409);
+    throw error;
   });
 }
 
@@ -236,9 +252,25 @@ async function completeTrade(
   return removedPhotos;
 }
 
+// Lock order (src/lib/pin-lock.ts): the offer's pins first, shared, so none
+// can be merged or removed while the offer is accepted or the copies change
+// hands. A merge moves offer items to the kept pin, so the items are read
+// again after the lock; if they moved meanwhile, start again once.
 export async function actOnOffer(me: string, offerId: string, action: OfferAction) {
-  return prisma.$transaction(
+  return retryTransaction(2, (e) => e instanceof RetryAttach, (attempt) =>
+    actOnOfferOnce(me, offerId, action, attempt === 2)
+  ).catch((error) => {
+    if (error instanceof RetryAttach || isLockConflict(error)) throw new OfferError(TRY_AGAIN, 409);
+    throw error;
+  });
+}
+
+async function actOnOfferOnce(me: string, offerId: string, action: OfferAction, lastTry: boolean) {
+  return lockedTransaction(
     async (tx) => {
+      const before = await tx.tradeOfferItem.findMany({ where: { offerId }, select: { pinId: true } });
+      const locked = new Set((await lockPins(tx, before.map((i) => i.pinId), 'share')).map((p) => p.id));
+
       const offer = await tx.tradeOffer.findUnique({
         where: { id: offerId },
         select: {
@@ -250,6 +282,10 @@ export async function actOnOffer(me: string, offerId: string, action: OfferActio
         },
       });
       if (!offer || (offer.fromUserId !== me && offer.toUserId !== me)) throw new OfferError('Offer not found', 404);
+      if (offer.items.some((i) => !locked.has(i.pinId))) {
+        if (lastTry) throw new OfferError(TRY_AGAIN, 409);
+        throw new RetryAttach();
+      }
       const isSender = offer.fromUserId === me;
       const now = new Date();
       const pinsOf = (userId: string) =>

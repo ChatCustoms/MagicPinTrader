@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
 import { z } from 'zod';
 import { canEditPin, canSeePin } from '@/lib/pin-access';
+import { lockPinToChange, lockedTransaction, requireActivePin } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 import { logError } from '@/lib/log';
 import { pinFor } from '@/lib/pin-response';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
@@ -40,6 +42,7 @@ export async function POST(req: NextRequest, context: RouteParams) {
     if (!canSeePin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
+    requireActivePin(existingPin); // merged: 409, change the pin kept
     // Catalog photos follow the pin's edit rule: staff, or the submitter until approval
     if (!canEditPin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
@@ -59,22 +62,31 @@ export async function POST(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
     }
 
-    const existingCount = await prisma.photo.count({ where: { pinId: id } });
-    if (existingCount + photoUrls.length > MAX_PHOTOS_PER_PIN) {
+    // Checked again with the pin locked (FOR SHARE), so it can't be merged or
+    // deleted while its photos are added, and the count can't go stale
+    const outcome = await lockedTransaction(async (tx) => {
+      const locked = await lockPinToChange(tx, id, session.user);
+      if (!canEditPin(locked, session.user)) return 'forbidden' as const;
+      const existingCount = await tx.photo.count({ where: { pinId: id } });
+      if (existingCount + photoUrls.length > MAX_PHOTOS_PER_PIN) return 'too many' as const;
+      await tx.photo.createMany({
+        data: photoUrls.map((url) => ({
+          pinId: id,
+          url,
+          uploadedById: session.user.id,
+        })),
+      });
+      return 'added' as const;
+    });
+    if (outcome === 'forbidden') {
+      return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
+    }
+    if (outcome === 'too many') {
       return NextResponse.json(
         { error: `A pin can have at most ${MAX_PHOTOS_PER_PIN} photos` },
         { status: 400 }
       );
     }
-
-    // Add photos to pin
-    await prisma.photo.createMany({
-      data: photoUrls.map((url) => ({
-        pinId: id,
-        url,
-        uploadedById: session.user.id,
-      })),
-    });
 
     // Return updated pin with photos
     const pin = await prisma.pin.findUnique({
@@ -88,6 +100,8 @@ export async function POST(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin && pinFor(pin, session.user));
   } catch (error) {
+    const locked = lockErrorResponse(error);
+    if (locked) return locked;
     logError('Error adding photos', error);
     return NextResponse.json(
       { error: 'Internal server error' },
@@ -119,6 +133,7 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
     if (!canSeePin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
+    requireActivePin(existingPin); // merged: 409, change the pin kept
     // Catalog photos follow the pin's edit rule: staff, or the submitter until approval
     if (!canEditPin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
@@ -133,23 +148,29 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
       );
     }
 
-    const removed = await prisma.photo.findMany({
-      where: { id: { in: photoIds }, pinId: id },
-      select: { url: true },
-    });
-
-    // Delete photos and their fingerprints, so a deleted photo can't still match
-    await prisma.$transaction([
-      prisma.pinFingerprint.deleteMany({
+    // Delete photos and their fingerprints, so a deleted photo can't still
+    // match; with the pin locked and checked again (not merged meanwhile)
+    const removed = await lockedTransaction(async (tx) => {
+      const locked = await lockPinToChange(tx, id, session.user);
+      if (!canEditPin(locked, session.user)) return null;
+      const photos = await tx.photo.findMany({
+        where: { id: { in: photoIds }, pinId: id },
+        select: { url: true },
+      });
+      await tx.pinFingerprint.deleteMany({
         where: { pinId: id, photoId: { in: photoIds } },
-      }),
-      prisma.photo.deleteMany({
+      });
+      await tx.photo.deleteMany({
         where: {
           id: { in: photoIds },
           pinId: id, // Ensure photos belong to this pin
         },
-      }),
-    ]);
+      });
+      return photos;
+    });
+    if (!removed) {
+      return NextResponse.json({ error: 'Only moderators can change photos of an approved pin' }, { status: 403 });
+    }
     deleteFilesLater(removed.map((p) => p.url));
 
     // Return updated pin with photos
@@ -164,6 +185,8 @@ export async function DELETE(req: NextRequest, context: RouteParams) {
 
     return NextResponse.json(pin && pinFor(pin, session.user));
   } catch (error) {
+    const locked = lockErrorResponse(error);
+    if (locked) return locked;
     logError('Error deleting photos', error);
     return NextResponse.json(
       { error: 'Internal server error' },

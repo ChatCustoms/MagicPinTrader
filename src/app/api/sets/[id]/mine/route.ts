@@ -11,6 +11,8 @@ import { prisma } from '@/lib/prisma';
 import { canSeeSet } from '@/lib/set-access';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { logError } from '@/lib/log';
+import { lockSets, lockedTransaction } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -26,18 +28,26 @@ export async function PUT(_req: NextRequest, context: Context) {
   try {
     const s = await start(context);
     if (s.error) return s.error;
-    const set = await prisma.set.findUnique({ where: { id: s.id }, select: { status: true, createdById: true } });
-    // Archived sets can't be added (staff can see them, but not track them)
-    if (!set || set.status === 'ARCHIVED' || !canSeeSet(set, s.user)) {
-      return NextResponse.json({ error: 'Set not found' }, { status: 404 });
-    }
-    await prisma.userSet.upsert({
-      where: { userId_setId: { userId: s.user.id, setId: s.id } },
-      create: { userId: s.user.id, setId: s.id },
-      update: {},
+    // Lock order (src/lib/pin-lock.ts): the set first (shared, so it can't be
+    // archived, hidden or removed while it is checked and followed), and
+    // only then the user, through the insert
+    const found = await lockedTransaction(async (tx) => {
+      await lockSets(tx, [s.id], 'share');
+      const set = await tx.set.findUnique({ where: { id: s.id }, select: { status: true, createdById: true } });
+      // Archived sets can't be added (staff can see them, but not track them)
+      if (!set || set.status === 'ARCHIVED' || !canSeeSet(set, s.user)) return false;
+      await tx.userSet.upsert({
+        where: { userId_setId: { userId: s.user.id, setId: s.id } },
+        create: { userId: s.user.id, setId: s.id },
+        update: {},
+      });
+      return true;
     });
+    if (!found) return NextResponse.json({ error: 'Set not found' }, { status: 404 });
     return NextResponse.json({ inMySets: true });
   } catch (error) {
+    const conflict = lockErrorResponse(error);
+    if (conflict) return conflict;
     logError('Error adding to my sets', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

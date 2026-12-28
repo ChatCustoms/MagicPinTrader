@@ -9,6 +9,7 @@ import type { Viewer } from '@/lib/pin-access';
 import { addPinsRefusal, canAddPinsToSet, visibleSetsWhere } from '@/lib/set-access';
 
 export type SetSubmission = z.infer<typeof setSubmissionSchema>;
+type Db = Prisma.TransactionClient | typeof prisma;
 
 export class SetSubmissionError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -18,9 +19,10 @@ export class SetSubmissionError extends Error {
 
 // Every pin must be in the catalog: approved, or a pending pin of the
 // person saving or of the set's contributor. Merged duplicates are refused.
-export async function checkPins(pinIds: string[], viewer: Viewer, contributorId?: string | null) {
+// Pass the transaction (`db`) when the pins are locked, so the check holds.
+export async function checkPins(pinIds: string[], viewer: Viewer, contributorId?: string | null, db: Db = prisma) {
   const pendingFrom = [viewer.id, ...(contributorId ? [contributorId] : [])];
-  const usable = await prisma.pin.count({
+  const usable = await db.pin.count({
     where: {
       id: { in: pinIds },
       duplicateOfId: null,
@@ -67,10 +69,10 @@ export function isUniqueViolation(error: unknown) {
 // to (canAddPinsToSet), so non-staff can't change a published set this way.
 // `skip`: sets the pin is already in, which keep their place (links made
 // before this rule are kept).
-export async function pinSetLinks(setIds: string[], viewer: Viewer, skip: string[] = []) {
+export async function pinSetLinks(setIds: string[], viewer: Viewer, skip: string[] = [], db: Db = prisma) {
   const wanted = [...new Set(setIds)].filter((id) => !skip.includes(id));
   if (wanted.length === 0) return [];
-  const sets = await prisma.set.findMany({
+  const sets = await db.set.findMany({
     where: { AND: [{ id: { in: wanted } }, visibleSetsWhere(viewer)] },
     select: {
       id: true,

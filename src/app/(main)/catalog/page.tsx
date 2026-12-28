@@ -68,7 +68,11 @@ export default function CatalogPage() {
       const message = r.added > 0
         ? `Added ${r.added} pin${r.added !== 1 ? 's' : ''} to your ${place}`
         : `Nothing new to add to your ${place}`;
-      (r.added > 0 ? toast.success : toast.info)(message, skipped ? { description: `Skipped: ${skipped}` } : undefined);
+      const description = [
+        skipped && `Skipped: ${skipped}`,
+        r.merged > 0 && `${r.merged} merged into another pin, added as that pin`,
+      ].filter(Boolean).join('. ');
+      (r.added > 0 ? toast.success : toast.info)(message, description ? { description } : undefined);
       setSelected(new Set());
       // With a "My Pins" filter on, added pins can leave the list, and with
       // them the page you were on

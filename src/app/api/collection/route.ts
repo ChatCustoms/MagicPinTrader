@@ -15,7 +15,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { addToCollectionSchema } from '@/lib/validations';
 import { isOwnCloudinaryUrl } from '@/lib/cloudinary';
-import { canSeePin } from '@/lib/pin-access';
+import { RetryAttach, TRY_AGAIN, isLockConflict, lockPinsForCollecting, lockedTransaction, retryTransaction } from '@/lib/pin-lock';
 import { pinFor } from '@/lib/pin-response';
 import { visibleSetsWhere } from '@/lib/set-access';
 import { logError } from '@/lib/log';
@@ -101,32 +101,39 @@ export async function POST(req: NextRequest) {
     }
     const data = validated.data;
 
-    const pin = await prisma.pin.findUnique({
-      where: { id: data.pinId },
-      select: { status: true, createdById: true, duplicateOfId: true },
-    });
-    if (!pin || !canSeePin(pin, session.user)) {
-      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
-    }
     if (data.photoUrl && !isOwnCloudinaryUrl(data.photoUrl, session.user.id)) {
       return NextResponse.json({ error: 'Invalid photo URL' }, { status: 400 });
     }
 
-    const item = await prisma.collectionItem.create({
-      data: {
-        userId: session.user.id,
-        pinId: data.pinId,
-        kind: data.kind,
-        quantity: data.quantity,
-        condition: data.condition ?? null,
-        notes: data.notes || null,
-        photoUrl: data.photoUrl || null,
-        source: data.source || null,
-        location: data.location || null,
-        acquiredAt: data.acquiredAt ? new Date(data.acquiredAt) : null,
-        pricePaid: data.pricePaid ?? null,
-      },
-    });
+    // Read, lock the pin (and the pin it was merged into, if any), verify:
+    // never added to a merged pin. One merged into an approved pin while
+    // both were approved is added as the kept pin (mergedFrom says so).
+    const outcome = await retryTransaction(2, (e) => e instanceof RetryAttach, (attempt) =>
+      lockedTransaction(async (tx) => {
+        const pinId = (await lockPinsForCollecting(tx, session.user, [data.pinId], attempt === 2)).get(data.pinId);
+        if (!pinId) return null;
+        const created = await tx.collectionItem.create({
+          data: {
+            userId: session.user.id,
+            pinId,
+            kind: data.kind,
+            quantity: data.quantity,
+            condition: data.condition ?? null,
+            notes: data.notes || null,
+            photoUrl: data.photoUrl || null,
+            source: data.source || null,
+            location: data.location || null,
+            acquiredAt: data.acquiredAt ? new Date(data.acquiredAt) : null,
+            pricePaid: data.pricePaid ?? null,
+          },
+        });
+        return { created, mergedFrom: pinId !== data.pinId ? data.pinId : undefined };
+      })
+    );
+    if (!outcome) {
+      return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
+    }
+    const item = { ...outcome.created, ...(outcome.mergedFrom && { mergedFrom: outcome.mergedFrom }) };
 
     return NextResponse.json(item, { status: 201 });
   } catch (error) {
@@ -136,6 +143,9 @@ export async function POST(req: NextRequest) {
         { error: 'This pin is already in your collection' },
         { status: 409 }
       );
+    }
+    if (isLockConflict(error)) {
+      return NextResponse.json({ error: TRY_AGAIN }, { status: 409 });
     }
     logError('Error adding to collection', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

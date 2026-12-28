@@ -19,6 +19,8 @@ import { logError } from '@/lib/log';
 import {
   SetSubmissionError, approvedNameTaken, checkPins, isUniqueViolation, pinLinks, setFields,
 } from '@/lib/set-submission';
+import { PinConflict, RetryAttach, TRY_AGAIN, lockPins, lockSets, lockedTransaction, retryTransaction } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -113,25 +115,55 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     }
     await checkPins(data.pinIds, session.user, set.createdById);
 
-    // The contributor answering a revision request sends it back for review
-    const resubmit = set.status === 'NEEDS_REVISION' && set.createdById === session.user.id;
+    // Lock order (src/lib/pin-lock.ts): the set's pins as they are and as
+    // they will be (with both covers) shared, so none can be merged or
+    // removed meanwhile; then the set itself. Everything is read and checked
+    // again under the locks; if the set's pins changed between reading and
+    // locking, start again once.
+    const updated = await retryTransaction(2, (e) => e instanceof RetryAttach, (attempt) =>
+      lockedTransaction(async (tx) => {
+        const members = async () => {
+          const s = await tx.set.findUnique({ where: { id }, select: { coverPinId: true, pins: { select: { pinId: true } } } });
+          return s ? [...s.pins.map((p) => p.pinId), ...(s.coverPinId ? [s.coverPinId] : [])] : [];
+        };
+        const locked = new Set(
+          (await lockPins(tx, [...(await members()), ...data.pinIds, ...(data.coverPinId ? [data.coverPinId] : [])], 'share')).map((p) => p.id)
+        );
+        await lockSets(tx, [id], 'update');
+        if ((await members()).some((pinId) => !locked.has(pinId))) {
+          if (attempt === 2) throw new PinConflict(TRY_AGAIN);
+          throw new RetryAttach();
+        }
 
-    const before = (await snapshotOf(id))!;
-    const details = await describe(before, { ...setFields(data), pinIds: data.pinIds });
+        const current = await tx.set.findUnique({ where: { id }, select: { id: true, status: true, createdById: true } });
+        if (!current || !canSeeSet(current, session.user)) throw new SetSubmissionError('Set not found', 404);
+        if (!canEditSet(current, session.user)) {
+          throw new SetSubmissionError(
+            current.status === 'APPROVED' ? 'This set is published, so only moderators can change it.' : 'This set can no longer be changed',
+            403
+          );
+        }
+        await checkPins(data.pinIds, session.user, current.createdById, tx);
 
-    const updated = await prisma.$transaction(async (tx) => {
-      if (details.length > 0) await recordChange(tx, { setId: id, actorId: session.user.id, kind: 'EDITED', details });
-      await tx.pinOnSet.deleteMany({ where: { setId: id } });
-      return tx.set.update({
-        where: { id },
-        data: {
-          ...setFields(data),
-          ...(resubmit && { status: 'PENDING' as const }),
-          pins: { create: pinLinks(data.pinIds) },
-        },
-        select: { id: true, status: true },
-      });
-    });
+        // The contributor answering a revision request sends it back for review
+        const resubmit = current.status === 'NEEDS_REVISION' && current.createdById === session.user.id;
+
+        const before = (await snapshotOf(id, tx))!;
+        const details = await describe(before, { ...setFields(data), pinIds: data.pinIds }, tx);
+
+        if (details.length > 0) await recordChange(tx, { setId: id, actorId: session.user.id, kind: 'EDITED', details });
+        await tx.pinOnSet.deleteMany({ where: { setId: id } });
+        return tx.set.update({
+          where: { id },
+          data: {
+            ...setFields(data),
+            ...(resubmit && { status: 'PENDING' as const }),
+            pins: { create: pinLinks(data.pinIds) },
+          },
+          select: { id: true, status: true },
+        });
+      })
+    );
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof SetSubmissionError) {
@@ -140,6 +172,8 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     if (isUniqueViolation(error)) {
       return NextResponse.json({ error: 'There is already a set with this name' }, { status: 409 });
     }
+    const conflict = lockErrorResponse(error);
+    if (conflict) return conflict;
     logError('Error updating set', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

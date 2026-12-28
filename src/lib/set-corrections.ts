@@ -34,8 +34,8 @@ export function mergeCorrection(base: SetSnapshot, proposed: SetSnapshot, curren
 }
 
 // Pins in a published set must be public: approved and not merged away
-export async function checkPublicPins(pinIds: string[]) {
-  const ok = await prisma.pin.count({ where: { id: { in: pinIds }, status: 'APPROVED', duplicateOfId: null } });
+export async function checkPublicPins(pinIds: string[], db: Prisma.TransactionClient | typeof prisma = prisma) {
+  const ok = await db.pin.count({ where: { id: { in: pinIds }, status: 'APPROVED', duplicateOfId: null } });
   if (ok !== pinIds.length) {
     throw new SetSubmissionError('A published set can only hold approved catalog pins. Remove pins that are still waiting for review.');
   }

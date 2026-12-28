@@ -7,7 +7,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { lockPins, lockedTransaction } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 import { setSubmissionSchema } from '@/lib/validations';
 import { isStaff } from '@/lib/pin-access';
 import { recordChange } from '@/lib/set-history';
@@ -46,7 +47,11 @@ export async function POST(req: NextRequest) {
     await checkPins(data.pinIds, session.user);
 
     const staff = isStaff(session.user);
-    const set = await prisma.$transaction(async (tx) => {
+    // Lock order (src/lib/pin-lock.ts): the pins (and cover) shared, so none
+    // can be merged or removed meanwhile, then checked again as they are now
+    const set = await lockedTransaction(async (tx) => {
+      await lockPins(tx, [...data.pinIds, ...(data.coverPinId ? [data.coverPinId] : [])], 'share');
+      await checkPins(data.pinIds, session.user, null, tx);
       const created = await tx.set.create({
         data: {
           ...setFields(data),
@@ -70,6 +75,8 @@ export async function POST(req: NextRequest) {
     if (isUniqueViolation(error)) {
       return NextResponse.json({ error: 'You already submitted a set with this name' }, { status: 409 });
     }
+    const conflict = lockErrorResponse(error);
+    if (conflict) return conflict;
     logError('Error submitting set', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

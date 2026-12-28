@@ -16,6 +16,8 @@ import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { canEditPin, canSeePin } from '@/lib/pin-access';
+import { lockPinToChange, lockedTransaction, requireActivePin } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 import { FINGERPRINT_MODEL, embeddingSchema, normalize, toVectorLiteral } from '@/lib/fingerprint';
 
 interface RouteParams {
@@ -51,6 +53,7 @@ export async function POST(req: NextRequest, context: RouteParams) {
     if (!pin || !canSeePin(pin, session.user)) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
+    requireActivePin(pin); // merged: 409, fingerprint the pin kept
     if (!canEditPin(pin, session.user)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
@@ -65,38 +68,41 @@ export async function POST(req: NextRequest, context: RouteParams) {
       return NextResponse.json({ error: 'Invalid fingerprint' }, { status: 400 });
     }
 
-    // The photo must be one of this pin's catalog photos
-    const photo = await prisma.photo.findFirst({ where: { id: photoId, pinId: id }, select: { id: true } });
-    if (!photo) {
-      return NextResponse.json({ error: 'Photo not found' }, { status: 404 });
-    }
+    // With the pin locked (FOR SHARE) and checked again: not merged or
+    // deleted meanwhile, and the photo still one of its catalog photos
+    const problem = await lockedTransaction(async (tx) => {
+      const locked = await lockPinToChange(tx, id, session.user);
+      if (!canEditPin(locked, session.user)) return { error: 'Forbidden', status: 403 };
 
-    const others = await prisma.pinFingerprint.findMany({
-      where: { pinId: id, NOT: { photoId } },
-      distinct: ['photoId'],
-      select: { photoId: true },
-    });
-    if (others.length >= MAX_PHOTOS_PER_PIN) {
-      return NextResponse.json(
-        { error: `A pin can have fingerprints for at most ${MAX_PHOTOS_PER_PIN} photos` },
-        { status: 400 }
-      );
-    }
+      const photo = await tx.photo.findFirst({ where: { id: photoId, pinId: id }, select: { id: true } });
+      if (!photo) return { error: 'Photo not found', status: 404 };
 
-    // Replace any earlier fingerprints of this photo. The embedding column is
-    // pgvector, which Prisma can't write, hence raw SQL.
-    await prisma.$transaction([
-      prisma.pinFingerprint.deleteMany({ where: { pinId: id, photoId } }),
-      ...vectors.map(
-        (v) => prisma.$executeRaw`
+      const others = await tx.pinFingerprint.findMany({
+        where: { pinId: id, NOT: { photoId } },
+        distinct: ['photoId'],
+        select: { photoId: true },
+      });
+      if (others.length >= MAX_PHOTOS_PER_PIN) {
+        return { error: `A pin can have fingerprints for at most ${MAX_PHOTOS_PER_PIN} photos`, status: 400 };
+      }
+
+      // Replace any earlier fingerprints of this photo. The embedding column
+      // is pgvector, which Prisma can't write, hence raw SQL.
+      await tx.pinFingerprint.deleteMany({ where: { pinId: id, photoId } });
+      for (const v of vectors) {
+        await tx.$executeRaw`
           INSERT INTO "PinFingerprint" ("id", "pinId", "photoId", "model", "embedding", "createdById")
           VALUES (${randomUUID()}, ${id}, ${photoId}, ${FINGERPRINT_MODEL},
-                  ${toVectorLiteral(v!)}::vector, ${session.user.id})`
-      ),
-    ]);
+                  ${toVectorLiteral(v!)}::vector, ${session.user.id})`;
+      }
+      return null;
+    });
+    if (problem) return NextResponse.json({ error: problem.error }, { status: problem.status });
 
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch (error) {
+    const locked = lockErrorResponse(error);
+    if (locked) return locked;
     logError('Error saving fingerprint', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

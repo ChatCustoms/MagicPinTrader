@@ -92,10 +92,11 @@ export default function IdentifyPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not add the pin');
-      toast.success(kind === 'OWNED' ? 'Added to your collection' : 'Added to your wishlist');
+      const place = kind === 'OWNED' ? 'Added to your collection' : 'Added to your wishlist';
+      toast.success(data.mergedFrom ? `${place}: this pin was merged into another, so that one was added` : place);
       setMatches((ms) =>
         ms.map((m) =>
-          m.pin.id === pinId
+          m.pin.id === data.pinId
             ? { ...m, pin: { ...m.pin, myItems: [...m.pin.myItems, { id: data.id, kind, quantity: 1 }] } }
             : m
         )

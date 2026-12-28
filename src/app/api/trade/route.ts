@@ -4,6 +4,8 @@ import type { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createTradeListingSchema } from '@/lib/validations';
+import { PinConflict, TRY_AGAIN, lockItem, lockPins, lockedTransaction, requireActivePin } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 import { logError } from '@/lib/log';
 import { visiblePinsWhere } from '@/lib/pin-access';
 import { listingInclude, presentListing as present } from '@/lib/trade';
@@ -139,45 +141,46 @@ export async function POST(req: NextRequest) {
     }
     const { collectionItemId, note } = validated.data;
 
-    // Someone else's item id reads as missing
-    const item = await prisma.collectionItem.findUnique({
-      where: { id: collectionItemId },
-      select: { userId: true, kind: true, pin: { select: { status: true } } },
-    });
-    if (!item || item.userId !== session.user.id) {
-      return NextResponse.json({ error: 'Item not found' }, { status: 404 });
-    }
-    if (item.kind !== 'OWNED') {
-      return NextResponse.json(
-        { error: 'Only pins you own can be listed for trade' },
-        { status: 400 }
-      );
-    }
-    // Others can't see a pending pin, so it can't be offered yet
-    if (item.pin.status !== 'APPROVED') {
-      return NextResponse.json(
-        { error: 'A pin can be listed for trade once it is approved' },
-        { status: 400 }
-      );
-    }
+    // Locks the copy's pin (FOR SHARE), then the copy (FOR UPDATE), and
+    // checks everything with them held: never listed while the pin is being
+    // merged (which moves or combines the copy), and never listed twice
+    const outcome = await lockedTransaction(async (tx) => {
+      const before = await tx.collectionItem.findUnique({ where: { id: collectionItemId }, select: { pinId: true } });
+      if (before) await lockPins(tx, [before.pinId], 'share');
+      if (!before || !(await lockItem(tx, collectionItemId))) return { error: 'Item not found', status: 404 };
 
-    const existing = await prisma.tradeListing.findFirst({
-      where: { collectionItemId, status: { in: ['LISTED', 'PENDING'] } },
-    });
-    if (existing) {
-      return NextResponse.json(
-        { error: 'Pin is already listed for trade' },
-        { status: 409 }
-      );
-    }
+      // Someone else's item id reads as missing
+      const item = await tx.collectionItem.findUnique({
+        where: { id: collectionItemId },
+        select: { userId: true, kind: true, pinId: true, pin: { select: { status: true, duplicateOfId: true } } },
+      });
+      if (!item || item.userId !== session.user.id) return { error: 'Item not found', status: 404 };
+      if (item.pinId !== before.pinId) throw new PinConflict(TRY_AGAIN); // moved by a merge just now
+      requireActivePin(item.pin);
+      if (item.kind !== 'OWNED') return { error: 'Only pins you own can be listed for trade', status: 400 };
+      // Others can't see a pending pin, so it can't be offered yet
+      if (item.pin.status !== 'APPROVED') return { error: 'A pin can be listed for trade once it is approved', status: 400 };
 
-    const listing = await prisma.tradeListing.create({
-      data: { collectionItemId, note: note || null, status: 'LISTED' },
-      include: listingInclude,
+      const existing = await tx.tradeListing.findFirst({
+        where: { collectionItemId, status: { in: ['LISTED', 'PENDING'] } },
+      });
+      if (existing) return { error: 'Pin is already listed for trade', status: 409 };
+
+      const listing = await tx.tradeListing.create({
+        data: { collectionItemId, note: note || null, status: 'LISTED' },
+        include: listingInclude,
+      });
+      return { listing };
     });
+    if ('error' in outcome) {
+      return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+    }
+    const { listing } = outcome;
 
     return NextResponse.json(present(listing), { status: 201 });
   } catch (error) {
+    const locked = lockErrorResponse(error);
+    if (locked) return locked;
     logError('Error creating trade listing', error);
     return NextResponse.json(
       { error: 'Internal server error' },

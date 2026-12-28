@@ -17,7 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { PinImage } from '@/components/community/pin-image';
 import { SizedPinPhoto } from '@/components/pins/sized-pin-photo';
 import { SetProgress } from '@/components/sets/set-progress';
-import { collectPins } from '@/lib/collect-pins';
+import { collectPins, mergedNote } from '@/lib/collect-pins';
 import type { CommunityPin } from '@/lib/community-sets';
 
 export type Kinds = Record<string, ('OWNED' | 'WISHLIST')[]>;
@@ -68,15 +68,18 @@ export function PinGrid({ pins, mine }: { pins: CommunityPin[]; mine?: Kinds }) 
     setBusy(true);
     try {
       const r = await collectPins(kind, ids);
+      // Mark the pins actually added: a merged pin went to the pin kept
+      const keptFor = new Map(r.redirects.map((x) => [x.from, x.to]));
       setKinds((k) => {
         const next = { ...k };
-        for (const id of ids) {
+        for (const id of ids.map((i) => keptFor.get(i) ?? i)) {
           if (kind === 'OWNED') next[id] = ['OWNED']; // owning takes it off the wishlist
           else if (!next[id]?.includes('OWNED')) next[id] = ['WISHLIST'];
         }
         return next;
       });
       if (r.unavailable > 0) toast.error(`${r.unavailable} pin${r.unavailable !== 1 ? 's' : ''} couldn't be added.`);
+      else if (r.merged > 0) toast.success(mergedNote(r.merged));
       else if (kind === 'OWNED') toast.success('Added to your collection');
       else toast.success(ids.length === 1 ? 'Added to your wishlist' : `Added ${r.added} pins to your wishlist`);
     } catch (error) {

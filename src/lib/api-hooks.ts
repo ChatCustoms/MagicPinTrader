@@ -113,21 +113,30 @@ function invalidateCollection(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['set-pins'] });
 }
 
-export type BulkAddResult = { added: number; already: number; owned: number; unavailable: number };
+export type BulkAddResult = {
+  added: number;
+  already: number;
+  owned: number;
+  unavailable: number;
+  merged: number; // merged pins added as the pin kept
+  redirects: { from: string; to: string }[];
+};
+const BULK_COUNTS = ['added', 'already', 'owned', 'unavailable', 'merged'] as const;
 
 // Adds any number of pins, 100 per request (the most the API takes)
 export function useBulkAddToCollection() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ pinIds, kind }: { pinIds: string[]; kind: 'OWNED' | 'WISHLIST' }) => {
-      const sum: BulkAddResult = { added: 0, already: 0, owned: 0, unavailable: 0 };
+      const sum: BulkAddResult = { added: 0, already: 0, owned: 0, unavailable: 0, merged: 0, redirects: [] };
       for (let i = 0; i < pinIds.length; i += 100) {
         const part: BulkAddResult = await fetcher('/api/collection/bulk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ kind, pinIds: pinIds.slice(i, i + 100) }),
         });
-        for (const key of Object.keys(sum) as (keyof BulkAddResult)[]) sum[key] += part[key];
+        for (const key of BULK_COUNTS) sum[key] += part[key];
+        sum.redirects.push(...part.redirects);
       }
       return sum;
     },

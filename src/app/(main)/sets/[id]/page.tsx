@@ -14,7 +14,7 @@ import { SetProgress } from '@/components/sets/set-progress';
 import { SetModerationActions } from '@/components/moderation/set-moderation-actions';
 import { ShareButton } from '@/components/community/share-button';
 import { MySetsButton } from '@/components/sets/my-sets-button';
-import { collectPins } from '@/lib/collect-pins';
+import { collectPins, mergedNote } from '@/lib/collect-pins';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import Image from 'next/image';
@@ -125,6 +125,7 @@ export default function SetDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['sets'] });
       queryClient.invalidateQueries({ queryKey: ['collection'] });
       if (r.unavailable > 0) toast.error(`${r.unavailable} pin${r.unavailable !== 1 ? 's' : ''} couldn't be added.`);
+      else if (r.merged > 0) toast.success(mergedNote(r.merged)); // the list reloads above
       else if (kind === 'OWNED') toast.success(pinIds.length === 1 ? 'Added to your collection' : `Added ${pinIds.length} pins to your collection`);
       else toast.success(pinIds.length === 1 ? 'Added to your wishlist' : `Added ${r.added} pins to your wishlist`);
     },

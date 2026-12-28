@@ -11,7 +11,8 @@ import { logError } from '@/lib/log';
 import { deleteFilesLater } from '@/lib/cloudinary-cleanup';
 import { canEditPin, canSeePin, isStaff } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
-import { PinConflict, TRY_AGAIN, isLockConflict, lockPins, lockSets, lockedTransaction } from '@/lib/pin-lock';
+import { PinConflict, TRY_AGAIN, isLockConflict, lockPinToChange, lockPins, lockSets, lockedTransaction } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 import { contributorFeedback, mayResubmit, resubmitAvailableAt, resubmitBlocked } from '@/lib/pin-feedback';
 
 interface RouteParams {
@@ -155,6 +156,9 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     if (!canSeePin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Pin not found' }, { status: 404 });
     }
+    if (existingPin.duplicateOfId) {
+      return NextResponse.json({ error: 'This pin was merged into another pin', keptPinId: existingPin.duplicateOfId }, { status: 409 });
+    }
     // Approved catalog pins are edited by staff only; others report wrong info
     if (!canEditPin(existingPin, session.user)) {
       return NextResponse.json({ error: 'Only moderators can edit an approved pin' }, { status: 403 });
@@ -180,77 +184,87 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     const upcTaken = await upcConflict(data.upcSku, session.user, id);
     if (upcTaken) return upcTaken;
 
-    // Update pin
-    // Only sets this user can see are changed: links to sets hidden from
-    // them (someone else's submission, archived sets) stay
-    let setChanges: { deleteMany: { setId: { in: string[] } }; create: Awaited<ReturnType<typeof pinSetLinks>> } | undefined;
-    if (data.setIds) {
-      const current = await prisma.pinOnSet.findMany({
-        where: { pinId: id, set: visibleSetsWhere(session.user) },
-        select: { setId: true },
-      });
-      const all = await prisma.pinOnSet.findMany({ where: { pinId: id }, select: { setId: true } });
-      setChanges = {
-        deleteMany: { setId: { in: current.map((l) => l.setId).filter((sid) => !data.setIds!.includes(sid)) } },
-        create: await pinSetLinks(data.setIds, session.user, all.map((l) => l.setId)),
-      };
-    }
+    // Lock order (src/lib/pin-lock.ts): the pin itself (for update, so no
+    // merge, removal or attachment runs at the same moment), then the sets
+    // whose links change; everything is checked again under the locks.
+    const pin = await lockedTransaction(async (tx) => {
+      const locked = await lockPinToChange(tx, id, session.user, 'update');
+      if (!canEditPin(locked, session.user)) {
+        throw new PinConflict('Only moderators can edit an approved pin', undefined, 403);
+      }
 
-    const pin = await prisma.pin.update({
-      where: { id },
-      data: {
-        ...(data.title !== undefined && { title: data.title }),
-        ...(data.description !== undefined && { description: data.description }),
-        ...(data.releaseDate !== undefined && {
-          releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
-        }),
-        ...(data.releaseYear !== undefined && { releaseYear: data.releaseYear }),
-        ...(data.manufacturer !== undefined && { manufacturer: data.manufacturer }),
-        ...(data.backstampText !== undefined && { backstampText: data.backstampText }),
-        ...(data.isLimitedEdition !== undefined && { isLimitedEdition: data.isLimitedEdition }),
-        ...(data.editionSize !== undefined && { editionSize: data.editionSize }),
-        ...(data.finish !== undefined && { finish: data.finish }),
-        ...(data.colorway !== undefined && { colorway: data.colorway }),
-        ...(data.dimensions !== undefined && { dimensions: data.dimensions }),
-        ...(data.weight !== undefined && { weight: data.weight }),
-        ...(data.priceOriginal !== undefined && { priceOriginal: data.priceOriginal }),
-        ...(data.upcSku !== undefined && { upcSku: data.upcSku }),
-        ...(data.franchiseId !== undefined && { franchiseId: data.franchiseId }),
+      // Only sets this user can see are changed: links to sets hidden from
+      // them (someone else's submission, archived sets) stay
+      let setChanges: { deleteMany: { setId: { in: string[] } }; create: Awaited<ReturnType<typeof pinSetLinks>> } | undefined;
+      if (data.setIds) {
+        const all = await tx.pinOnSet.findMany({ where: { pinId: id }, select: { setId: true } });
+        await lockSets(tx, [...all.map((l) => l.setId), ...data.setIds], 'share');
+        const current = await tx.pinOnSet.findMany({
+          where: { pinId: id, set: visibleSetsWhere(session.user) },
+          select: { setId: true },
+        });
+        setChanges = {
+          deleteMany: { setId: { in: current.map((l) => l.setId).filter((sid) => !data.setIds!.includes(sid)) } },
+          create: await pinSetLinks(data.setIds, session.user, all.map((l) => l.setId), tx),
+        };
+      }
 
-        // Update relations if provided
-        // Only sets this user can see are changed: links to sets hidden
-        // from them (someone else's submission, archived sets) stay
-        ...(setChanges && { sets: setChanges }),
+      return tx.pin.update({
+        where: { id },
+        data: {
+          ...(data.title !== undefined && { title: data.title }),
+          ...(data.description !== undefined && { description: data.description }),
+          ...(data.releaseDate !== undefined && {
+            releaseDate: data.releaseDate ? new Date(data.releaseDate) : null,
+          }),
+          ...(data.releaseYear !== undefined && { releaseYear: data.releaseYear }),
+          ...(data.manufacturer !== undefined && { manufacturer: data.manufacturer }),
+          ...(data.backstampText !== undefined && { backstampText: data.backstampText }),
+          ...(data.isLimitedEdition !== undefined && { isLimitedEdition: data.isLimitedEdition }),
+          ...(data.editionSize !== undefined && { editionSize: data.editionSize }),
+          ...(data.finish !== undefined && { finish: data.finish }),
+          ...(data.colorway !== undefined && { colorway: data.colorway }),
+          ...(data.dimensions !== undefined && { dimensions: data.dimensions }),
+          ...(data.weight !== undefined && { weight: data.weight }),
+          ...(data.priceOriginal !== undefined && { priceOriginal: data.priceOriginal }),
+          ...(data.upcSku !== undefined && { upcSku: data.upcSku }),
+          ...(data.franchiseId !== undefined && { franchiseId: data.franchiseId }),
 
-        ...(data.characterIds && {
+          // Update relations if provided
+          // Only sets this user can see are changed: links to sets hidden
+          // from them (someone else's submission, archived sets) stay
+          ...(setChanges && { sets: setChanges }),
+
+          ...(data.characterIds && {
+            characters: {
+              deleteMany: {},
+              create: data.characterIds.map(characterId => ({
+                character: { connect: { id: characterId } },
+              })),
+            },
+          }),
+
+          ...(data.tagIds && {
+            tags: {
+              deleteMany: {},
+              create: data.tagIds.map(tagId => ({
+                tag: { connect: { id: tagId } },
+              })),
+            },
+          }),
+        },
+        include: {
+          photos: true,
+          franchise: true,
+          sets: pinSetsFor(session.user),
           characters: {
-            deleteMany: {},
-            create: data.characterIds.map(characterId => ({
-              character: { connect: { id: characterId } },
-            })),
+            include: { character: true },
           },
-        }),
-
-        ...(data.tagIds && {
           tags: {
-            deleteMany: {},
-            create: data.tagIds.map(tagId => ({
-              tag: { connect: { id: tagId } },
-            })),
+            include: { tag: true },
           },
-        }),
-      },
-      include: {
-        photos: true,
-        franchise: true,
-        sets: pinSetsFor(session.user),
-        characters: {
-          include: { character: true },
         },
-        tags: {
-          include: { tag: true },
-        },
-      },
+      });
     });
 
     return NextResponse.json(pinFor(pin, session.user));
@@ -260,6 +274,8 @@ export async function PATCH(req: NextRequest, context: RouteParams) {
     }
     // Another request took the UPC/SKU between the check and the write
     if (isUpcUniqueViolation(error)) return upcTakenResponse();
+    const conflict = lockErrorResponse(error);
+    if (conflict) return conflict;
     logError('Error updating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },

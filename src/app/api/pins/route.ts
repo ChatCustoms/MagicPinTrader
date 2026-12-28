@@ -28,6 +28,8 @@ import { isStaff, visiblePinsWhere } from '@/lib/pin-access';
 import { pinFor } from '@/lib/pin-response';
 import { logError } from '@/lib/log';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
+import { lockSets, lockedTransaction } from '@/lib/pin-lock';
+import { lockErrorResponse } from '@/lib/lock-response';
 
 // ============================================
 // GET /api/pins - List Pins with Filters
@@ -443,9 +445,8 @@ export async function POST(req: NextRequest) {
     // ADD SET RELATIONSHIPS (if provided)
     // Creates junction table entries for pin-set relationships
     // ----------------------------------------
-    if (data.setIds && data.setIds.length > 0) {
-      createData.sets = { create: await pinSetLinks(data.setIds, session.user) };
-    }
+    // (done in the transaction below, once the sets are locked)
+    const setIds = data.setIds ?? [];
 
     // ----------------------------------------
     // ADD CHARACTER RELATIONSHIPS (if provided)
@@ -485,23 +486,32 @@ export async function POST(req: NextRequest) {
     // CREATE PIN IN DATABASE
     // Uses nested create to handle all relationships in one transaction
     // ----------------------------------------
-    const pin = await prisma.pin.create({
-      data: createData,
-      // Include all related data in response
-      include: {
-        photos: true,
-        franchise: true,
-        sets: pinSetsFor(session.user),
-        characters: {
-          include: { character: true },
+    // Lock order (src/lib/pin-lock.ts): the sets the pin goes into, so none
+    // can change status or be removed between the check and the links; the
+    // checks then run on the sets as they are now.
+    const pin = await lockedTransaction(async (tx) => {
+      if (setIds.length > 0) {
+        await lockSets(tx, setIds, 'share');
+        createData.sets = { create: await pinSetLinks(setIds, session.user, [], tx) };
+      }
+      return tx.pin.create({
+        data: createData,
+        // Include all related data in response
+        include: {
+          photos: true,
+          franchise: true,
+          sets: pinSetsFor(session.user),
+          characters: {
+            include: { character: true },
+          },
+          tags: {
+            include: { tag: true },
+          },
+          collectionItems: {
+            where: { userId: session.user.id },
+          },
         },
-        tags: {
-          include: { tag: true },
-        },
-        collectionItems: {
-          where: { userId: session.user.id },
-        },
-      },
+      });
     });
 
     // ----------------------------------------
@@ -518,6 +528,8 @@ export async function POST(req: NextRequest) {
     }
     // Another request took the UPC/SKU between the check and the write
     if (isUpcUniqueViolation(error)) return upcTakenResponse();
+    const conflict = lockErrorResponse(error);
+    if (conflict) return conflict;
     logError('Error creating pin', error);
     return NextResponse.json(
       { error: 'Internal server error' },
