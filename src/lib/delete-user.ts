@@ -52,7 +52,8 @@ class RetryDeletion extends Error {}
 // (reassigned or deleted) or moderated (moderator set to null), pins merged
 // into ones they submitted (link cleared if those are deleted), and the pins
 // of their collection items, photos, fingerprints, reports (filed or
-// resolved), trade offers (either side) and deletable sets (links, covers)
+// resolved), photo contributions (sent or reviewed), trade offers (either
+// side) and deletable sets (links, covers)
 function connectedPins(userId: string, lock: boolean) {
   const pins = Prisma.sql`
     SELECT id FROM "Pin" WHERE "createdById" = ${userId} OR "moderatedById" = ${userId}
@@ -61,6 +62,7 @@ function connectedPins(userId: string, lock: boolean) {
     UNION SELECT "pinId" FROM "Photo" WHERE "uploadedById" = ${userId}
     UNION SELECT "pinId" FROM "PinFingerprint" WHERE "createdById" = ${userId}
     UNION SELECT "pinId" FROM "Report" WHERE "reporterId" = ${userId} OR "resolvedById" = ${userId}
+    UNION SELECT "pinId" FROM "PhotoContribution" WHERE "contributorId" = ${userId} OR "reviewedById" = ${userId}
     UNION SELECT toi."pinId" FROM "TradeOfferItem" toi JOIN "TradeOffer" o ON o.id = toi."offerId"
           WHERE o."fromUserId" = ${userId} OR o."toUserId" = ${userId}
     UNION SELECT ps."pinId" FROM "PinOnSet" ps JOIN "Set" s ON s.id = ps."setId"
@@ -172,6 +174,9 @@ async function deleteLocked(tx: Tx, userId: string, newOwnerId: string | null, a
 
   const files: (string | null)[] = [user.profileImage];
   files.push(...(await tx.collectionItem.findMany({ where: { userId }, select: { photoUrl: true } })).map((i) => i.photoUrl));
+  // Their photo contributions still waiting for review go with the account
+  // (cascade); approved ones are pin photos by now and stay
+  files.push(...(await tx.photoContribution.findMany({ where: { contributorId: userId, status: 'PENDING' }, select: { url: true } })).map((c) => c.url));
   if (remove.length > 0) {
     files.push(...(await tx.photo.findMany({ where: { pinId: { in: remove } }, select: { url: true } })).map((p) => p.url));
   }

@@ -10,7 +10,7 @@
 //
 // Only files in the site's own upload folder are ever touched, and a file
 // still used by any record (pin photo, profile picture, photo of a copy) is
-// always kept.
+// always kept (including a photo contribution still waiting for review).
 
 import { after } from 'next/server';
 import cloudinary, { isOwnCloudinaryUrl } from '@/lib/cloudinary';
@@ -28,15 +28,19 @@ export function publicIdOf(url: string | null | undefined): string | null {
   return m ? m[1] : null;
 }
 
-// Public ids of every file a record still uses
+// Public ids of every file a record still uses. A photo contribution
+// waiting for review counts: its file becomes a pin photo if approved.
 async function usedPublicIds(): Promise<Set<string>> {
-  const [photos, users, items] = await Promise.all([
+  const [photos, users, items, waiting] = await Promise.all([
     prisma.photo.findMany({ select: { url: true } }),
     prisma.user.findMany({ where: { profileImage: { not: null } }, select: { profileImage: true } }),
     prisma.collectionItem.findMany({ where: { photoUrl: { not: null } }, select: { photoUrl: true } }),
+    prisma.photoContribution.findMany({ where: { status: 'PENDING' }, select: { url: true } }),
   ]);
   const used = new Set<string>();
-  for (const u of [...photos.map((p) => p.url), ...users.map((u) => u.profileImage), ...items.map((i) => i.photoUrl)]) {
+  for (const u of [
+    ...photos.map((p) => p.url), ...users.map((u) => u.profileImage), ...items.map((i) => i.photoUrl), ...waiting.map((c) => c.url),
+  ]) {
     const id = publicIdOf(u);
     if (id) used.add(id);
   }

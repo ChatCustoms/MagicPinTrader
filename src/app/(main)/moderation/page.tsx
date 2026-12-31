@@ -35,6 +35,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportsQueue } from '@/components/moderation/reports-queue';
+import { PhotoContributionsQueue } from '@/components/moderation/photo-contributions-queue';
 import { SetsQueue } from '@/components/moderation/sets-queue';
 import { ResearchTab } from '@/components/research/research-tab';
 import { BulkBar } from '@/components/moderation/bulk-bar';
@@ -42,7 +43,7 @@ import { PossibleDuplicates } from '@/components/moderation/possible-duplicates'
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { isUnnamedPin } from '@/lib/unnamed-pin';
-import { CheckCircle, XCircle, Clock, User, Calendar, Flag, Layers, FlaskConical } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, User, Calendar, Flag, Layers, FlaskConical, Image as ImageIcon } from 'lucide-react';
 
 // ============================================
 // TYPE DEFINITIONS
@@ -102,7 +103,7 @@ export default function ModerationPage() {
    */
   const [pins, setPins] = useState<Pin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports' | 'sets' | 'research'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'reports' | 'photos' | 'sets' | 'research'>('pending');
   const [moderationNotes, setModerationNotes] = useState<{ [key: string]: string }>({});
   // Names typed for "Unnamed pin" submissions, sent along when approving
   const [names, setNames] = useState<{ [key: string]: string }>({});
@@ -161,7 +162,7 @@ export default function ModerationPage() {
     if (role !== 'MODERATOR' && role !== 'ADMIN') return;
 
     // Fetch pins for the active tab (convert to uppercase for API)
-    if (activeTab !== 'reports' && activeTab !== 'sets' && activeTab !== 'research') fetchPins(activeTab.toUpperCase());
+    if (activeTab !== 'reports' && activeTab !== 'photos' && activeTab !== 'sets' && activeTab !== 'research') fetchPins(activeTab.toUpperCase());
     // Depends on the role, not the session object: that is replaced whenever
     // the window regains focus, which would reload the list and lose the selection
   }, [activeTab, role, status]);
@@ -454,6 +455,11 @@ export default function ModerationPage() {
             <Flag className="h-4 w-4" />
             Reports
           </TabsTrigger>
+          {/* PHOTOS TAB - Photos collectors offered for approved pins */}
+          <TabsTrigger value="photos" className="flex items-center gap-2">
+            <ImageIcon className="h-4 w-4" />
+            Photos
+          </TabsTrigger>
           {/* SETS TAB - Submitted pin sets */}
           <TabsTrigger value="sets" className="flex items-center gap-2">
             <Layers className="h-4 w-4" />
@@ -480,6 +486,12 @@ export default function ModerationPage() {
           </TabsContent>
         )}
 
+        {activeTab === 'photos' && (
+          <TabsContent value="photos" className="mt-6">
+            <PhotoContributionsQueue />
+          </TabsContent>
+        )}
+
         {activeTab === 'reports' && (
           <TabsContent value="reports" className="mt-6">
             <ReportsQueue />
@@ -489,7 +501,7 @@ export default function ModerationPage() {
         {/* ==========================================
             TAB CONTENT - Pin Cards
             ========================================== */}
-        {activeTab !== 'reports' && activeTab !== 'sets' && activeTab !== 'research' && (
+        {activeTab !== 'reports' && activeTab !== 'photos' && activeTab !== 'sets' && activeTab !== 'research' && (
         <TabsContent value={activeTab} className="space-y-4 mt-6">
 
           {pendingPins.length > 0 && (

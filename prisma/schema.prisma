@@ -49,6 +49,8 @@ model User {
   researchEvidence       ResearchEvidence[]       @relation("ResearchEvidenceEntered")
   researchProposed       ResearchProposal[]       @relation("ResearchProposalsCreated")
   researchReviewed       ResearchProposal[]       @relation("ResearchProposalsReviewed")
+  photoContributions     PhotoContribution[]      @relation("PhotoContributions")
+  photoContribsReviewed  PhotoContribution[]      @relation("PhotoContributionsReviewed")
 
   @@index([email])
 }
@@ -134,6 +136,7 @@ model Pin {
   researchEvidence  ResearchEvidence[]
   researchProposals ResearchProposal[]
   evidenceLinks     PinEvidenceLink[]
+  photoContributions PhotoContribution[]
 
   @@index([releaseYear])
   @@index([isLimitedEdition])
@@ -339,7 +342,47 @@ model Photo {
   pin        Pin   @relation(fields: [pinId], references: [id], onDelete: Cascade)
   uploadedBy User? @relation("UploadedPhotos", fields: [uploadedById], references: [id], onDelete: SetNull)
 
+  contribution PhotoContribution? // set when the photo came from an approved contribution
+
   @@index([pinId])
+}
+
+// A collector's photo offered for an approved catalog pin's gallery (Add
+// many, "Contribute this photo"). Kept apart from Photo on purpose: nothing
+// here is shown anywhere but the staff queue until a moderator approves it,
+// which creates the normal Photo row (photoId). See src/lib/photo-contributions.ts.
+model PhotoContribution {
+  id              String                  @id @default(cuid())
+  pinId           String
+  contributorId   String
+  url             String                  @unique // the contributor's own Cloudinary file; one contribution per file
+  publicId        String // Cloudinary public id, worked out from url by the server
+  model           String? // fingerprint model, when the browser sent a fingerprint
+  // The contributor's fingerprint of the photo, computed in their browser:
+  // used only to spot duplicates, never copied into PinFingerprint (photo
+  // matching), since it isn't computed by anyone staff trust
+  embedding       Unsupported("vector(512)")?
+  status          PhotoContributionStatus @default(PENDING)
+  reviewedById    String?
+  reviewedAt      DateTime?
+  rejectionReason String?                 @db.Text
+  photoId         String?                 @unique // the Photo made on approval
+  createdAt       DateTime                @default(now())
+
+  pin         Pin    @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  contributor User   @relation("PhotoContributions", fields: [contributorId], references: [id], onDelete: Cascade)
+  reviewedBy  User?  @relation("PhotoContributionsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  photo       Photo? @relation(fields: [photoId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([pinId, status])
+  @@index([contributorId])
+}
+
+enum PhotoContributionStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 // Trade listings

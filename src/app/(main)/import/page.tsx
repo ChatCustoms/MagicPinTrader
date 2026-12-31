@@ -2,8 +2,11 @@
 
 // Add many pins: pick up to 20 photos, one pin per photo. Each photo is
 // checked against the catalog on this device (same model as /identify);
-// nothing is uploaded until "Add all". Then, per row:
-//   - an existing pin → added to the collection (or wishlist)
+// nothing is uploaded until "Add all". Then, per row (src/lib/add-many-save.ts):
+//   - an existing pin → added to the collection (or wishlist); optionally
+//                      ("Contribute this photo to the catalog", off by
+//                      default) its photo is uploaded and sent for staff
+//                      review, as a separate step that can fail on its own
 //   - a new pin      → photo uploaded, pending pin created (blank title →
 //                      "Unnamed pin"), its fingerprint saved from step 1;
 //                      added to the collection or wishlist, or neither
@@ -20,8 +23,11 @@ import { Input } from '@/components/ui/input';
 import { Images, CheckCircle, XCircle, Loader2, RotateCcw, Plus, Ban } from 'lucide-react';
 import { centreFingerprint, fingerprint, loadMatcher } from '@/lib/clip';
 import { FINGERPRINT_MODEL } from '@/lib/fingerprint';
-import { uploadPhoto, PhotoUploadError } from '@/lib/upload-photo';
-import { UNNAMED_PIN_TITLE } from '@/lib/unnamed-pin';
+import { uploadPhoto } from '@/lib/upload-photo';
+import {
+  canContribute, contributionUnconfirmed, needsSaving as rowNeedsSaving, saveRow as saveRowWork, wantsContribution,
+  type Choice, type Kind, type SaveDeps, type SaveRow,
+} from '@/lib/add-many-save';
 import { BulkPinScanner } from '@/components/scanner/bulk-pin-scanner';
 import { CatalogSearch, type CatalogPin } from '@/components/pins/catalog-search';
 
@@ -42,12 +48,13 @@ interface Match {
   pin: CatalogPin;
 }
 
-// 'same': same pin as an earlier photo in this batch, so nothing to add
-type Choice = 'existing' | 'new' | 'same' | 'skip';
 type RowStatus = 'ready' | 'working' | 'done' | 'error';
-// CATALOG: a new pin submitted without adding it to the collection or
-// wishlist. Only offered for new pins: for an existing pin it would do nothing.
-type Kind = 'OWNED' | 'WISHLIST' | 'CATALOG';
+
+const SAVE_DEPS: SaveDeps = {
+  fetch: (...args) => fetch(...args),
+  uploadPhoto,
+  centreFingerprint: (file) => centreFingerprint(file),
+};
 
 const KIND_LABEL: Record<Kind, string> = {
   OWNED: 'I have it',
@@ -70,9 +77,18 @@ interface Row {
   kind: Kind;
   status: RowStatus;
   message?: string;
+  // "Contribute this photo to the catalog" (existing pins only), and the
+  // required "I took this photo myself or have permission" tick
+  contribute: boolean;
+  confirmedOwnPhoto: boolean;
+  contribution?: 'submitted' | 'error';
+  contributionMessage?: string;
   // Progress kept across retries so nothing is done twice
+  collected?: string;
   uploadedUrl?: string;
   createdPinId?: string;
+  contributionUrl?: string;
+  contributionId?: string;
   searchOpen?: boolean;
 }
 
@@ -81,10 +97,19 @@ function isOwned(row: Row) {
   return !!m?.pin.myItems.some((x) => x.kind === 'OWNED');
 }
 
+// The matched catalog pin is approved (matching also lists the user's own
+// pins still waiting for review)
+function isApproved(row: Row) {
+  return row.matches.find((x) => x.pin.id === row.pinId)?.pin.status === 'APPROVED';
+}
+
+function toSave(row: Row): SaveRow {
+  return { ...row, alreadyOwned: isOwned(row), pinApproved: isApproved(row) };
+}
+
 // Rows that "Add all" does something for
 function needsSaving(row: Row) {
-  if (row.choice === 'new') return true;
-  return row.choice === 'existing' && !isOwned(row);
+  return rowNeedsSaving(toSave(row));
 }
 
 function cosine(a: number[], b: number[]) {
@@ -150,6 +175,8 @@ export default function AddManyPage() {
       title: '',
       kind: 'OWNED',
       status: 'ready',
+      contribute: false,
+      confirmedOwnPhoto: false,
     }));
     setRows(fresh);
     setChecked(0);
@@ -204,81 +231,13 @@ export default function AddManyPage() {
     setStage('review');
   };
 
-  // Does one row's work; safe to call again after an error
+  // Does one row's work; safe to call again after an error (steps already
+  // done are skipped: see src/lib/add-many-save.ts)
   const saveRow = async (row: Row) => {
     if (!needsSaving(row) || row.status === 'done') return;
-    update(row.key, { status: 'working', message: undefined });
-
-    try {
-      if (row.choice === 'existing') {
-        const res = await fetch('/api/collection', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pinId: row.pinId, kind: row.kind }),
-        });
-        const data = await res.json().catch(() => ({}));
-        // 409 also means "try again" (someone changed the pin at that moment)
-        if (res.status === 409 && /already/i.test(data.error ?? '')) {
-          update(row.key, { status: 'done', message: 'Was already in your collection' });
-          return;
-        }
-        if (!res.ok) throw new Error(data.error || 'Could not add it to your collection');
-        const place = row.kind === 'WISHLIST' ? 'Added to your wishlist' : 'Added to your collection';
-        update(row.key, { status: 'done', message: data.mergedFrom ? `${place} (as the pin it was merged into)` : place });
-        return;
-      }
-
-      // New pin: upload (once), create (once), then save its fingerprint
-      let url = row.uploadedUrl;
-      if (!url) {
-        url = await uploadPhoto(row.file);
-        update(row.key, { uploadedUrl: url });
-      }
-
-      let pinId = row.createdPinId;
-      let photoId: string | undefined;
-      if (!pinId) {
-        const res = await fetch('/api/pins', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: row.title.trim() || UNNAMED_PIN_TITLE,
-            photoUrls: [url],
-            ...(row.kind === 'CATALOG' ? { catalogOnly: true } : { item: { kind: row.kind } }),
-            confirmNotDuplicate: true,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 429) throw new Error('Too many pins added this hour. Try again later.');
-        if (!res.ok || !data.pin?.id) throw new Error(data.error || 'Could not create the pin');
-        pinId = data.pin.id as string;
-        photoId = data.pin.photos?.[0]?.id;
-        update(row.key, { createdPinId: pinId });
-      }
-
-      let matchable = false;
-      if (row.embedding && photoId) {
-        const centre = await centreFingerprint(row.file).catch(() => undefined);
-        const res = await fetch(`/api/pins/${pinId}/fingerprints`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoId, embedding: row.embedding, centre, model: FINGERPRINT_MODEL }),
-        });
-        matchable = res.ok;
-      }
-      const note = row.kind === 'CATALOG' ? ' (not added to your collection)' : '';
-      update(row.key, {
-        status: 'done',
-        message: matchable
-          ? `New pin added for review${note}`
-          : `New pin added for review${note}. Open it to make its photo matchable.`,
-      });
-    } catch (error) {
-      update(row.key, {
-        status: 'error',
-        message: error instanceof PhotoUploadError || error instanceof Error ? error.message : 'Something went wrong',
-      });
-    }
+    update(row.key, { status: 'working', message: undefined, contribution: undefined, contributionMessage: undefined });
+    const result = await saveRowWork(toSave(row), SAVE_DEPS, (progress) => update(row.key, progress));
+    update(row.key, result);
   };
 
   const addAll = async () => {
@@ -293,6 +252,7 @@ export default function AddManyPage() {
 
   const nameOf = (i: number) => rows[i]?.label ?? `Photo ${i + 1}`;
   const toAdd = rows.filter(needsSaving).length;
+  const unconfirmed = rows.filter((r) => contributionUnconfirmed(toSave(r))).length;
   const failed = rows.filter((r) => r.status === 'error').length;
   const locked = stage === 'saving' || stage === 'finished';
 
@@ -447,7 +407,7 @@ export default function AddManyPage() {
                           />
                         )}
 
-                        {needsSaving(row) && (
+                        {needsSaving(row) && (row.choice === 'new' || !isOwned(row)) && (
                           <div className="flex flex-wrap gap-x-4 gap-y-1">
                             {(row.choice === 'new' ? (['OWNED', 'WISHLIST', 'CATALOG'] as const) : (['OWNED', 'WISHLIST'] as const)).map((k) => (
                               <label key={k} className="flex items-center gap-1.5">
@@ -458,11 +418,18 @@ export default function AddManyPage() {
                             ))}
                           </div>
                         )}
+
+                        {canContribute(toSave(row)) && (
+                          <ContributeOption row={row} disabled={locked} onChange={(patch) => update(row.key, patch)} />
+                        )}
                       </>
                     )}
 
                     {row.message && (
-                      <p className={row.status === 'error' ? 'text-red-600' : 'text-muted-foreground'}>{row.message}</p>
+                      <p className={row.status === 'error' && !row.collected ? 'text-red-600' : 'text-muted-foreground'}>{row.message}</p>
+                    )}
+                    {row.contributionMessage && (
+                      <p className={row.contribution === 'error' ? 'text-red-600' : 'text-muted-foreground'}>{row.contributionMessage}</p>
                     )}
                     {row.status === 'error' && stage === 'finished' && (
                       <Button size="sm" variant="outline" onClick={() => saveRow(row)}>
@@ -479,11 +446,18 @@ export default function AddManyPage() {
 
       {stage === 'review' && (
         <div className="flex flex-wrap gap-3">
-          <Button onClick={addAll} disabled={toAdd === 0}
+          <Button onClick={addAll} disabled={toAdd === 0 || unconfirmed > 0}
             className="bg-secondary text-secondary-foreground hover:bg-accent">
             Add all ({toAdd})
           </Button>
           <Button variant="outline" onClick={reset}>Start over</Button>
+          {unconfirmed > 0 && (
+            <p className="w-full text-sm text-red-600">
+              {unconfirmed === 1 ? 'One photo is' : `${unconfirmed} photos are`} ticked to contribute without the
+              confirmation. Tick &ldquo;I took this photo myself or have permission to contribute it&rdquo;, or untick
+              &ldquo;Contribute this photo to the catalog&rdquo;.
+            </p>
+          )}
         </div>
       )}
 
@@ -499,6 +473,40 @@ export default function AddManyPage() {
             </div>
           </CardContent>
         </Card>
+      )}
+    </div>
+  );
+}
+
+// "Contribute this photo to the catalog": off by default, for rows matched
+// to an existing catalog pin (owned or not). Ticking it asks for the
+// ownership confirmation; nothing is uploaded until Add all.
+function ContributeOption({ row, disabled, onChange }: {
+  row: Row;
+  disabled: boolean;
+  onChange: (patch: Partial<Row>) => void;
+}) {
+  return (
+    <div className="space-y-1 rounded-md border border-border p-2">
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5" checked={row.contribute} disabled={disabled}
+          onChange={(e) => onChange({ contribute: e.target.checked, ...(!e.target.checked && { confirmedOwnPhoto: false }) })} />
+        <span>
+          <span className="font-medium">Contribute this photo to the catalog</span>
+          <span className="block text-xs text-muted-foreground">
+            The image shown for this row is uploaded, resized and stripped of location data, and offered for the
+            shared catalog pin&apos;s photo gallery. From the Bulk Pin Scanner that image is this pin&apos;s cut-out;
+            your board photo itself is never uploaded. Staff review it first; it appears in the public gallery only if
+            a moderator approves it.
+          </span>
+        </span>
+      </label>
+      {wantsContribution(toSave(row)) && (
+        <label className="ml-6 flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5" checked={row.confirmedOwnPhoto} disabled={disabled}
+            onChange={(e) => onChange({ confirmedOwnPhoto: e.target.checked })} />
+          <span>I took this photo myself or have permission to contribute it.</span>
+        </label>
       )}
     </div>
   );
