@@ -14,6 +14,7 @@ interface Sweep {
   recentUnused: number;
   unused: { publicId: string; bytes: number; createdAt: string }[];
   unusedBytes: number;
+  refusal?: string | null; // the safety limit blocks deletion (see SWEEP_LIMITS)
   deleted?: number;
 }
 
@@ -85,11 +86,12 @@ export function CleanupPhotosButton() {
               <li>
                 Unused, to delete: <strong>{sweep.unused.length}</strong> ({mb(sweep.unusedBytes)})
               </li>
+              {sweep.refusal && <li className="text-red-600">{sweep.refusal}</li>}
             </ul>
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>Close</Button>
-            {sweep && sweep.unused.length > 0 && (
+            {sweep && sweep.unused.length > 0 && !sweep.refusal && (
               <Button type="button" onClick={remove} disabled={busy} className="bg-red-600 text-white hover:bg-red-700">
                 {busy ? 'Deleting…' : `Delete ${sweep.unused.length} file(s)`}
               </Button>

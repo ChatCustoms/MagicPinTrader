@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { signUpload } from '@/lib/cloudinary';
+import { folderRootProblem, signUpload } from '@/lib/cloudinary';
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit';
 
 // POST /api/upload/signature
@@ -22,6 +22,12 @@ export async function POST() {
 
     if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_SECRET) {
       console.error('[UPLOAD] Cloudinary is not configured');
+      return NextResponse.json({ error: 'Uploads are not available right now' }, { status: 503 });
+    }
+    // No valid folder root for this environment: refuse rather than guess
+    const folderProblem = folderRootProblem();
+    if (folderProblem) {
+      console.error(`[UPLOAD] Cloudinary folder root: ${folderProblem}`);
       return NextResponse.json({ error: 'Uploads are not available right now' }, { status: 503 });
     }
 

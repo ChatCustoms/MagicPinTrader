@@ -81,6 +81,7 @@ Prisma's CLI reads `.env` only (not `.env.local`). `.env*` is gitignored; never 
 | `NEXT_PUBLIC_APP_URL` | Leave unset (email links then point to `http://localhost:3000`) | `https://www.magicpintrader.com` |
 | `CLOUDINARY_CLOUD_NAME` | Needed for photo uploads | Config (not secret) |
 | `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Needed for photo uploads | Secret; never prefix with `NEXT_PUBLIC_` |
+| `CLOUDINARY_FOLDER_ROOT` | Required for uploads and deletions; pick one explicitly (the same root as production only if you really mean to work on production's photos) | Production: `magicpintrader` (the default when unset; any other value is refused). Preview: `magicpintrader-preview`, set for Preview only (unset or `magicpintrader` is refused). See "Photo storage per environment" below |
 | `CRON_SECRET` | Only to call the cron route by hand | Secret. Without it `/api/cron/daily` refuses every request |
 
 > **Caution:** a local `.env` normally points at the production database, so local testing with `npm run dev` reads and writes real data. The automated tests never use it (see below).
@@ -100,6 +101,17 @@ The schema is in `prisma/schema.prisma`; migrations are in `prisma/migrations/`.
 - **Row level security:** Supabase exposes every table in the `public` schema through its Data API. Every table has RLS enabled with no policies, which blocks that API; the app connects as `postgres`, which bypasses RLS. **Any migration that creates a table must also run `ALTER TABLE "<Name>" ENABLE ROW LEVEL SECURITY;`** (see `20261203120100_add_rate_limit`).
 - Don't use `prisma db push` against production: the database was originally built that way, without migration history, and had to be baselined.
 - **Data model:** `Pin` is the shared catalog entry (name, photos, fingerprints, moderation status); `CollectionItem` is one user's copy or wishlist entry (condition, notes, acquisition details, their own photo). Sets, trade listings, offers and reports have their own tables.
+
+### Photo storage per environment
+
+Production and Preview share one Cloudinary account, each in its own folder root (`src/lib/cloudinary.ts`, `resolveFolderRoot`):
+
+- Production: `magicpintrader/users/<userId>/<name>.jpg`. **Never change Production's root:** every existing photo URL is under it, and the app only recognises (and cleans up) files in its own root.
+- Preview: `magicpintrader-preview/users/<userId>/<name>.jpg`. The roots are siblings, so neither environment's uploads, URL checks, listing or deletions can reach the other's files.
+- Missing or invalid root: uploads answer 503, deletions do nothing and "Clean up unused photos" refuses to run.
+- Every Cloudinary delete (`destroy`, `delete_resources`) re-checks the file name against the active root immediately before the call.
+- "Clean up unused photos" refuses to delete anything (and says why) when more than 200 files look unused, or more than 20 and over 25% of the folder (`SWEEP_LIMITS` in `src/lib/cloudinary-cleanup.ts`): a sign the site is pointed at the wrong database or folder.
+- Never copy production data into the preview database: its photo URLs would not be in the preview's root, so they would show but never be cleaned up.
 
 ## How things fit together
 

@@ -15,7 +15,9 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     globalSetup: ['tests/global-setup.ts'],
     setupFiles: ['tests/setup.ts'],
-    env: { DATABASE_URL: TEST_DATABASE_URL, AUTH_SECRET: 'test-only-secret' },
+    // CLOUDINARY_FOLDER_ROOT: tests run as "local", which has no default root;
+    // "magicpintrader" keeps the existing tests' photo URLs valid
+    env: { DATABASE_URL: TEST_DATABASE_URL, AUTH_SECRET: 'test-only-secret', CLOUDINARY_FOLDER_ROOT: 'magicpintrader' },
     fileParallelism: false, // the files share one database
     testTimeout: 20_000,
     // next-auth imports "next/server" without a file extension, which Node's
