@@ -3,6 +3,7 @@
 // Header for the public set pages when no one is signed in (signed-in
 // visitors get the usual app navbar instead)
 import Link from 'next/link';
+import { SignUpLink } from '@/components/navigation/sign-up-link';
 import { useSession } from 'next-auth/react';
 import { LogIn, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,10 +27,10 @@ export function PublicHeader() {
             </Link>
           </Button>
           <Button asChild size="sm" className="bg-magic-gold text-primary hover:bg-magic-gold/90">
-            <Link href="/auth/register">
+            <SignUpLink>
               <UserPlus className="mr-1 h-4 w-4" />
               Join
-            </Link>
+            </SignUpLink>
           </Button>
         </div>
       </div>

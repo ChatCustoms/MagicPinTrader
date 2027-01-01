@@ -2,9 +2,9 @@ import path from 'path';
 import { defineConfig } from 'vitest/config';
 
 // Tests run against a throwaway local database, never the one in .env:
-// tests/global-setup.ts copies TEST_TEMPLATE_DB (default "mpt_test_template", a
-// copy of mpt_community kept apart so a dev server on mpt_community doesn't
-// block it, with every migration applied) to "mpt_test" before each run.
+// tests/global-setup.ts copies TEST_TEMPLATE_DB (default "mpt_test_template":
+// the schema with every migration applied and no rows, so no real accounts)
+// to "mpt_test" before each run.
 // Needs the local Postgres on port 5433 (see the project notes).
 const TEST_DATABASE_URL = 'postgresql://stephanochatham@localhost:5433/mpt_test';
 

@@ -34,6 +34,7 @@ import { z } from 'zod';
 import { hashToken } from '@/lib/tokens';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { logError } from '@/lib/log';
+import { SUPPORT_EMAIL } from '@/lib/contact';
 
 // Validation schema for the request
 const resetPasswordSchema = z.object({
@@ -110,7 +111,7 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json(
-        { error: 'User not found. Please contact support.' },
+        { error: `User not found. Please contact ${SUPPORT_EMAIL}.` },
         { status: 400 }
       );
     }

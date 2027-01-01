@@ -18,6 +18,9 @@
  *   name: string      - User's display name
  *   email: string     - User's email address (must be unique)
  *   password: string  - User's password (will be hashed)
+ *   attribution?: object - where the sign-up came from: UTM tags, referring
+ *                          host, optional "how did you hear" answer
+ *                          (cleaned field by field: src/lib/attribution.ts)
  * }
  *
  * RESPONSES:
@@ -37,6 +40,8 @@ import { registerSchema } from '@/lib/validations';
 import { getClientIp, rateLimit, tooManyRequests } from '@/lib/rate-limit';
 import { logError } from '@/lib/log';
 import { sendAlreadyRegistered, sendNewVerificationLink } from '@/lib/email-verification';
+import { NO_ATTRIBUTION, parseAttribution } from '@/lib/attribution';
+import { recordAttribution } from '@/lib/acquisition-analytics';
 
 // ============================================
 // POST HANDLER - Create New User
@@ -103,6 +108,13 @@ export async function POST(req: NextRequest) {
             select: { id: true },
           });
       after(() => sendNewVerificationLink(user.id, email));
+      // Where the account came from: saved after the reply (like the email,
+      // so it can't change the timing) and only if none is saved yet. Every
+      // new sign-up gets a record, empty if nothing usable was sent, which
+      // tells "no tag or referrer" apart from accounts older than tracking.
+      // It never fails the sign-up.
+      const attribution = parseAttribution(body?.attribution) ?? NO_ATTRIBUTION;
+      after(() => recordAttribution(user.id, attribution));
     }
 
     return NextResponse.json(

@@ -51,8 +51,30 @@ model User {
   researchReviewed       ResearchProposal[]       @relation("ResearchProposalsReviewed")
   photoContributions     PhotoContribution[]      @relation("PhotoContributions")
   photoContribsReviewed  PhotoContribution[]      @relation("PhotoContributionsReviewed")
+  attribution            UserAttribution?
 
   @@index([email])
+}
+
+// Where a new account came from, recorded once at sign-up: the UTM tags on
+// the sign-up link, the referring site's host name, and the optional "How did
+// you hear about MagicPinTrader?" answer. Every account created since
+// tracking began has a row (all nulls = no tag, referrer or answer); older
+// accounts have none. Nothing is stored in the visitor's browser; admins see
+// it only in aggregate. See docs/acquisition-analytics.md
+model UserAttribution {
+  userId       String   @id
+  referrerHost String? // e.g. "reddit.com"; null = no outside referrer
+  utmSource    String?
+  utmMedium    String?
+  utmCampaign  String?
+  utmContent   String?
+  heardFrom    String? // a key of HEARD_FROM in src/lib/attribution.ts; null = not answered
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
 }
 
 enum UserRole {

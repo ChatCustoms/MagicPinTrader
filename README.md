@@ -4,6 +4,8 @@ A Disney pin collection tracker. The main use case: at a Disney park, on a phone
 
 Live at [magicpintrader.com](https://magicpintrader.com).
 
+Contact: support@magicpintrader.com (help and technical problems), general@magicpintrader.com (general and business enquiries), privacy@magicpintrader.com (privacy only). These are email forwards set up at the domain registrar, not app features; the addresses live in `src/lib/contact.ts` and appear in the site footer (`src/components/navigation/site-footer.tsx`) on the home page and signed-in pages, and on `/privacy`.
+
 ## Features
 
 - **Accounts:** register with email confirmation, sign in, password reset by email, roles (user, moderator, admin).
@@ -14,6 +16,7 @@ Live at [magicpintrader.com](https://magicpintrader.com).
 - **Pin Sets** (`/sets`): personal sets with collecting progress; sets can be submitted for publication and are reviewed by moderators. Published sets are public at `/community` (browsable signed out) and collectors can suggest corrections, with a change history.
 - **Trading** (`/trade`): list pins for trade, see matches with other collectors (wishlists are shared only if a user opts in), make offers with on-site messages, and collections update when both sides confirm the trade. Optional email alerts and a daily matches digest.
 - **Moderation** (`/moderation`): new pins and sets start as pending; moderators approve or reject them (also in bulk), handle reports and merge duplicate pins. Admins manage roles and clean up unused photo files at `/users`.
+- **Acquisition analytics** (Moderation → Analytics, admins only): where new accounts came from, recorded at sign-up only (UTM tags on the sign-up link, referring site, optional "How did you hear about MagicPinTrader?" answer), and how far they got (verified, added pins, came back, sent a trade offer), by 7/30/90 days or all time. Nothing stored in the browser; no cookie, visitor id or outside service. Privacy notice at `/privacy`. See [docs/acquisition-analytics.md](docs/acquisition-analytics.md).
 
 ## Stack
 
@@ -88,7 +91,7 @@ Prisma's CLI reads `.env` only (not `.env.local`). `.env*` is gitignored; never 
 
 ## Tests
 
-`npm test` runs Vitest against a throwaway local database, never the one in `.env`. Before each run, `tests/global-setup.ts` copies a template database (`mpt_test_template` by default, or `TEST_TEMPLATE_DB`) to `mpt_test` on a local PostgreSQL at port **5433**. The template needs the pgvector extension and every migration applied (`npx prisma migrate deploy` with `DATABASE_URL` pointing at it); the setup stops with a message if it is behind. Connection details are in `vitest.config.mts` and `tests/global-setup.ts`.
+`npm test` runs Vitest against a throwaway local database, never the one in `.env`. Before each run, `tests/global-setup.ts` copies a template database (`mpt_test_template` by default, or `TEST_TEMPLATE_DB`) to `mpt_test` on a local PostgreSQL at port **5433**. The template needs the pgvector extension and every migration applied (`npx prisma migrate deploy` with `DATABASE_URL` pointing at it); the setup stops with a message if it is behind. Keep the template free of real data: schema only, no rows. `tests/sets-migration-history.test.ts` also needs `psql` on the PATH; it builds its own `mpt_test_sets_history` database on the same server, replays the migrations on made-up data and drops it afterwards. Connection details are in `vitest.config.mts` and `tests/global-setup.ts`.
 
 Pure logic (for example the scanner editor in `src/lib/scanner/`) is tested without a database or browser; the tests run in a Node environment.
 
@@ -124,6 +127,7 @@ Production and Preview share one Cloudinary account, each in its own folder root
 - **Photo matching** (`src/lib/clip.ts`, `src/lib/fingerprint.ts`): fingerprints are made on the device and searched by cosine similarity in Postgres.
 - **Bulk Pin Scanner** (`src/components/scanner/`, `src/lib/scanner/`): detection runs in a Web Worker on the device; the editor's logic (boxes, drag, undo history, touch layout, multi-select) is pure functions with unit tests.
 - **Daily cron** (`src/app/api/cron/daily/route.ts`, scheduled in `vercel.json`): keeps the free Supabase project from pausing, removes expired rate-limit counters and links, and sends the opt-in matches digest.
+- **Acquisition analytics** (`src/lib/attribution.ts`, `src/lib/acquisition-analytics.ts`, `src/components/navigation/sign-up-link.tsx`): sign-up links carry the page's UTM tags in their address; the register form sends those, the referring host and the optional answer; the server cleans them and saves one `UserAttribution` row per new account (empty rows included, so "no tag or referrer" differs from accounts older than tracking). Milestones (verified, first pin, first trade offer) come from existing tables, so nothing else is written. Details and limitations: [docs/acquisition-analytics.md](docs/acquisition-analytics.md).
 - **Logging** (`src/lib/log.ts`): use `logError(context, error)` in server code. It logs no request data, and for Prisma errors only the type and code (Prisma messages can contain query arguments).
 - **Security headers**, including a production Content-Security-Policy, are set in `next.config.ts`. A new external host (scripts, images, fetch targets) must be added there or the browser will block it.
 - **Type checking:** tests and the Vitest config are excluded from `tsconfig.json` and type-checked with `tsconfig.test.json`. (This, and build tools being regular dependencies, dates from the suspended Render deployment, which installed production dependencies only. Vercel doesn't need it, but it does no harm.)

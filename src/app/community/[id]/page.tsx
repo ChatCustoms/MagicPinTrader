@@ -3,6 +3,7 @@
 import { cache } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { SignUpLink } from '@/components/navigation/sign-up-link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Calendar, Layers, User, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -124,9 +125,9 @@ export default async function CommunitySetPage({ params }: Props) {
                 Sign in
               </Link>{' '}
               or{' '}
-              <Link href="/auth/register" className="font-semibold text-primary underline">
+              <SignUpLink className="font-semibold text-primary underline">
                 create a free account
-              </Link>{' '}
+              </SignUpLink>{' '}
               to track which pins in this set you have.
             </p>
           )}

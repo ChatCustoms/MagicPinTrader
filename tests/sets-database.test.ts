@@ -8,46 +8,8 @@ const isUniqueError = (e: unknown) =>
   (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') ||
   (e instanceof Error && /unique constraint/i.test(e.message));
 
-describe('existing data after the migration', () => {
-  it('left every set that has no contributor approved', async () => {
-    // sets from before the migration (other test files add their own later)
-    const migrated = await prisma.$queryRaw<{ at: Date }[]>`
-      SELECT "finished_at" AS at FROM "_prisma_migrations" WHERE "migration_name" = '20261219120000_community_sets'`;
-    const legacy = await prisma.set.groupBy({
-      by: ['status'],
-      where: { createdById: null, createdAt: { lt: migrated[0].at } },
-      _count: { _all: true },
-    });
-    expect(legacy.length).toBeGreaterThan(0);
-    expect(legacy.every((g) => g.status === 'APPROVED')).toBe(true);
-  });
-
-  it('pre-filled My Sets with exactly the sets where a user owns a pin', async () => {
-    // Only what the migration made: other test files add their own rows later
-    const done = (await prisma.$queryRaw<{ at: Date }[]>`
-      SELECT "finished_at" AS at FROM "_prisma_migrations" WHERE "migration_name" = '20261219120000_community_sets'`)[0].at;
-    const missing = await prisma.$queryRaw<unknown[]>`
-      SELECT ci."userId", ps."setId" FROM "CollectionItem" ci
-      JOIN "PinOnSet" ps ON ps."pinId" = ci."pinId" JOIN "Pin" p ON p."id" = ci."pinId"
-      WHERE ci."kind" = 'OWNED' AND p."duplicateOfId" IS NULL AND ci."createdAt" < ${done}
-      EXCEPT SELECT "userId", "setId" FROM "UserSet"`;
-    const extra = await prisma.$queryRaw<unknown[]>`
-      SELECT "userId", "setId" FROM "UserSet" WHERE "createdAt" <= ${done}
-      EXCEPT SELECT ci."userId", ps."setId" FROM "CollectionItem" ci
-      JOIN "PinOnSet" ps ON ps."pinId" = ci."pinId" WHERE ci."kind" = 'OWNED'`;
-    expect(missing).toEqual([]);
-    expect(extra).toEqual([]);
-  });
-
-  it('gave existing set pins positions 1, 2, 3... in each set', async () => {
-    const bad = await prisma.$queryRaw<unknown[]>`
-      SELECT ps."setId" FROM "PinOnSet" ps JOIN "Set" s ON s."id" = ps."setId"
-      WHERE s."createdAt" < (SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" = '20261219120000_community_sets')
-      GROUP BY ps."setId"
-      HAVING min("position") <> 1 OR max("position") <> count(*) OR count(DISTINCT "position") <> count(*)`;
-    expect(bad).toEqual([]);
-  });
-});
+// How the migration treated data that was already there: see
+// sets-migration-history.test.ts, which runs it on a made-up collection.
 
 describe('set rules', () => {
   it('starts new sets as pending', async () => {

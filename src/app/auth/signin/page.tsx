@@ -4,6 +4,7 @@ import { useState, Suspense } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { SignUpLink } from '@/components/navigation/sign-up-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -141,12 +142,9 @@ function SignInForm() {
           )}
           <div className="mt-4 text-center text-sm text-muted-foreground">
             Don't have an account?{' '}
-            <Link
-              href="/auth/register"
-              className="font-medium text-primary hover:underline"
-            >
+            <SignUpLink className="font-medium text-primary hover:underline">
               Sign up
-            </Link>
+            </SignUpLink>
           </div>
         </CardContent>
       </Card>

@@ -1,4 +1,5 @@
 import { Navbar } from '@/components/navigation/navbar';
+import { SiteFooter } from '@/components/navigation/site-footer';
 
 export default function MainLayout({
   children,
@@ -19,6 +20,7 @@ export default function MainLayout({
         <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           {children}
         </main>
+        <SiteFooter />
       </div>
     </div>
   );

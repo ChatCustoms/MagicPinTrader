@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pin, Mail } from 'lucide-react';
 import { toast } from 'sonner';
+import { HEARD_FROM, attributionFromSignUpPage } from '@/lib/attribution';
 
 export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
@@ -18,6 +19,7 @@ export default function RegisterPage() {
     email: '',
     password: '',
     confirmPassword: '',
+    heardFrom: '', // optional; '' = not answered
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -43,6 +45,10 @@ export default function RegisterPage() {
           name: formData.name,
           email: formData.email,
           password: formData.password,
+          // Where this sign-up came from: this page's UTM tags, the
+          // referring site's host and the optional answer (nothing is stored
+          // in the browser; see src/lib/attribution.ts)
+          attribution: attributionFromSignUpPage(window.location.href, document.referrer, formData.heardFrom),
         }),
       });
 
@@ -160,6 +166,33 @@ export default function RegisterPage() {
                 disabled={isLoading}
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="heardFrom">
+                How did you hear about MagicPinTrader? <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <select
+                id="heardFrom"
+                className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
+                value={formData.heardFrom}
+                onChange={(e) => setFormData({ ...formData, heardFrom: e.target.value })}
+                disabled={isLoading}
+              >
+                <option value="">Choose one…</option>
+                {Object.entries(HEARD_FROM).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              MagicPinTrader is for people aged 13 and older. We use your email to run your account. This answer,
+              any campaign tags on the link you followed and the name of the site that sent you are saved with your
+              account, to count how people find the site.{' '}
+              <Link href="/privacy" className="font-medium text-primary hover:underline">
+                Privacy notice
+              </Link>
+            </p>
             <Button type="submit" className="w-full" disabled={isLoading}>
               {isLoading ? 'Creating account...' : 'Create account'}
             </Button>

@@ -19,12 +19,14 @@ import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { SignUpLink } from '@/components/navigation/sign-up-link';
 import Image from 'next/image';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SiteFooter } from '@/components/navigation/site-footer';
 import { Pin, Search, LogIn, UserPlus, Sparkles, ArrowRight } from 'lucide-react';
 
 /**
@@ -215,10 +217,10 @@ export default function LandingPage() {
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               {/* Primary CTA - Create Account (gold button) */}
               <Button asChild size="lg" className="bg-magic-gold text-primary hover:bg-magic-gold/90">
-                <Link href="/auth/register">
+                <SignUpLink>
                   <UserPlus className="mr-2 h-5 w-5" />
                   Create Account
-                </Link>
+                </SignUpLink>
               </Button>
 
               {/* Secondary CTA - Sign In (outline button) */}
@@ -308,10 +310,10 @@ export default function LandingPage() {
                   : 'Be the first to add pins to the collection!'}
               </p>
               <Button asChild className="bg-secondary text-secondary-foreground hover:bg-accent">
-                <Link href="/auth/register">
+                <SignUpLink>
                   <UserPlus className="mr-2 h-4 w-4" />
                   Get Started
-                </Link>
+                </SignUpLink>
               </Button>
             </CardContent>
           </Card>
@@ -441,14 +443,15 @@ export default function LandingPage() {
               Create a free account to add your pins, trade with others, and manage your collection
             </p>
             <Button asChild size="lg" className="bg-secondary text-secondary-foreground hover:bg-accent">
-              <Link href="/auth/register">
+              <SignUpLink>
                 <UserPlus className="mr-2 h-5 w-5" />
                 Create Free Account
-              </Link>
+              </SignUpLink>
             </Button>
           </div>
         </div>
       </div>
+      <SiteFooter />
     </div>
   );
 }
