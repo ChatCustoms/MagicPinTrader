@@ -24,7 +24,7 @@ const greatVibes = Great_Vibes({
 
 export const metadata: Metadata = {
   title: "MagicPinTrader - Disney Pin Trading & Collection",
-  description: "Catalog, value, and trade Disney pins with fellow collectors. Track your collection, discover rare pins, and connect with traders worldwide.",
+  description: "Discover, organize, collect, and trade Disney pins. Track your collection and connect with traders worldwide.",
 };
 
 export default function RootLayout({
