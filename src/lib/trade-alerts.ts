@@ -152,6 +152,9 @@ export async function alertNewMessage(offerId: string, senderId: string) {
 export const MATCH_DIGEST_RUN_LIMIT = 500;
 
 export async function sendMatchDigests({ limit = MATCH_DIGEST_RUN_LIMIT }: { limit?: number } = {}): Promise<number> {
+  // No email possible here (a Vercel Preview, or no key): touch nobody, so
+  // every start point stays where the last real run left it
+  if (!emailEnabled()) return 0;
   let sent = 0;
   const now = new Date();
   const users = await prisma.user.findMany({

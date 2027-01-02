@@ -177,6 +177,36 @@ describe('daily trade match email', () => {
     expect(await sendMatchDigests()).toBe(1);
   });
 
+  it('changes nobody in a Vercel Preview, even a user with no new matches', async () => {
+    const start = new Date(Date.now() - 2 * HOUR);
+    const user = await digestUser(start); // digest on, nothing new since `start`
+    const users = () => prisma.user.findMany({ select: { id: true, matchDigestSentAt: true, updatedAt: true }, orderBy: { id: 'asc' } });
+    const before = await users();
+    process.env.VERCEL_ENV = 'preview';
+    try {
+      expect(await sendMatchDigests()).toBe(0);
+    } finally {
+      delete process.env.VERCEL_ENV;
+    }
+    expect(await sentAtOf(user.id)).toEqual(start);
+    expect(await users()).toEqual(before); // no user record written at all
+    expect(sendTradeEmail).not.toHaveBeenCalled();
+    expect(await prisma.rateLimit.count({ where: { key: { startsWith: 'alert-' } } })).toBe(0);
+    // Where email can be sent, a run with nothing new moves the start point on as before
+    expect(await sendMatchDigests()).toBe(0);
+    expect((await sentAtOf(user.id))!.getTime()).toBeGreaterThan(start.getTime());
+  });
+
+  it('with no key, changes nobody either', async () => {
+    const start = new Date(Date.now() - 2 * HOUR);
+    const user = await digestUser(start);
+    await newMatch(user.id);
+    delete process.env.RESEND_API_KEY; // beforeEach sets it again
+    expect(await sendMatchDigests()).toBe(0);
+    expect(await sentAtOf(user.id)).toEqual(start);
+    expect(sendTradeEmail).not.toHaveBeenCalled();
+  });
+
   it('a user over their own daily cap keeps their start point, and the run carries on', async () => {
     const capped = await digestUser(new Date(Date.now() - 3 * HOUR));
     const next = await digestUser(new Date(Date.now() - 2 * HOUR));
