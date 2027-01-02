@@ -18,7 +18,7 @@
 import { prisma } from '@/lib/prisma';
 import { rateLimit } from '@/lib/rate-limit';
 import { logError } from '@/lib/log';
-import { appUrl, escapeHtml, sendTradeEmail } from '@/lib/email';
+import { appUrl, emailEnabled, escapeHtml, sendTradeEmail } from '@/lib/email';
 
 const DAY = 24 * 60 * 60;
 const SITE_DAILY_CAP = 80;
@@ -29,11 +29,12 @@ const recipientSelect = { id: true, email: true, emailAlerts: true, emailVerifie
 
 type EmailParts = Parameters<typeof sendTradeEmail> extends [string, ...infer R] ? R : never;
 // What happened to one email: sent, not sent (unconfirmed address or email
-// switched off for this deployment), or held back by a daily cap
+// switched off for this deployment: no key, or a Vercel Preview), or held
+// back by a daily cap
 type Delivery = 'sent' | 'not-sent' | 'person-cap' | 'site-cap';
 
 async function attemptDelivery(to: Recipient, ...email: EmailParts): Promise<Delivery> {
-  if (!to.emailVerifiedAt || !process.env.RESEND_API_KEY) return 'not-sent';
+  if (!to.emailVerifiedAt || !emailEnabled()) return 'not-sent';
   if (!(await rateLimit('alert-to', to.id, PER_PERSON_DAILY_CAP, DAY)).ok) return 'person-cap';
   if (!(await rateLimit('alert-all', 'site', SITE_DAILY_CAP, DAY)).ok) return 'site-cap';
   await sendTradeEmail(to.email, ...email);

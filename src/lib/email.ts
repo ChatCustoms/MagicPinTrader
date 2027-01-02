@@ -32,18 +32,10 @@ const getAppUrl = () => {
  * @returns Promise resolving to the send result
  */
 export async function sendPasswordResetEmail(email: string, token: string) {
-  // Initialize Resend client at runtime (not at module load time)
-  // This prevents build errors when env variables aren't available during static analysis
-  const resend = new Resend(process.env.RESEND_API_KEY);
-
   const resetLink = `${getAppUrl()}/auth/reset-password?token=${token}`;
 
-  try {
-    const { data, error } = await resend.emails.send({
-      from: process.env.EMAIL_FROM || 'MagicPinTrader <onboarding@resend.dev>',
-      to: email,
-      subject: 'Reset Your Password - MagicPinTrader',
-      html: `
+  // Through send(), like every other email, so the Preview guard applies
+  return send(email, 'Reset Your Password - MagicPinTrader', `
         <!DOCTYPE html>
         <html>
           <head>
@@ -84,18 +76,7 @@ export async function sendPasswordResetEmail(email: string, token: string) {
             </div>
           </body>
         </html>
-      `,
-    });
-
-    // The caller logs failures (with logError), so nothing is logged here
-    if (error) {
-      throw error;
-    }
-
-    return data;
-  } catch (error) {
-    throw error;
-  }
+      `);
 }
 
 // Same look as the reset email, for the sign-up emails below. Every value
@@ -128,7 +109,28 @@ function layout(heading: string, paragraphs: string[], button?: { label: string;
 </html>`;
 }
 
+// Vercel Preview deployments never send email, even if RESEND_API_KEY is set
+// for Preview by mistake: their accounts are test data, and the links would
+// point at the live site (NEXT_PUBLIC_APP_URL). Elsewhere a missing key
+// means Resend refuses to start and the caller logs the failure.
+const PREVIEW_NOTICE = 'Email is disabled in Vercel Preview deployments; nothing was sent';
+
+export function isPreviewDeployment() {
+  return process.env.VERCEL_ENV === 'preview';
+}
+
+// Whether this deployment can send email at all. Trade alerts check this
+// first, so they don't use up their daily limits on emails that can't go out.
+export function emailEnabled() {
+  return !isPreviewDeployment() && !!process.env.RESEND_API_KEY;
+}
+
+// Every email goes through here, the only place a Resend client is made
 async function send(to: string, subject: string, html: string) {
+  if (isPreviewDeployment()) {
+    console.info(PREVIEW_NOTICE); // no recipient, subject or key in the log
+    return null;
+  }
   const resend = new Resend(process.env.RESEND_API_KEY);
   const { data, error } = await resend.emails.send({
     from: process.env.EMAIL_FROM || 'MagicPinTrader <onboarding@resend.dev>',

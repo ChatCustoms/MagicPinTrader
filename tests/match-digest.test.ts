@@ -160,6 +160,23 @@ describe('daily trade match email', () => {
     expect((await sentAtOf(user.id))!.getTime()).toBeGreaterThan(start.getTime());
   });
 
+  it('sends nothing in a Vercel Preview, even with a key, and keeps the start point', async () => {
+    const start = new Date(Date.now() - 2 * HOUR);
+    const user = await digestUser(start);
+    await newMatch(user.id);
+    process.env.VERCEL_ENV = 'preview';
+    try {
+      expect(await sendMatchDigests()).toBe(0);
+    } finally {
+      delete process.env.VERCEL_ENV;
+    }
+    expect(emailsTo(user.email)).toHaveLength(0);
+    expect(await sentAtOf(user.id)).toEqual(start);
+    expect(await prisma.rateLimit.count({ where: { key: { startsWith: 'alert-' } } })).toBe(0);
+    // Where email can be sent, the same listings go out
+    expect(await sendMatchDigests()).toBe(1);
+  });
+
   it('a user over their own daily cap keeps their start point, and the run carries on', async () => {
     const capped = await digestUser(new Date(Date.now() - 3 * HOUR));
     const next = await digestUser(new Date(Date.now() - 2 * HOUR));
